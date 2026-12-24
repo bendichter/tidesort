@@ -19,7 +19,7 @@ def _window_job(X, z, core, nn, seed, res):
 
 
 class Sorter:
-    def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=36.0):
+    def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=25.0):
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
@@ -75,7 +75,7 @@ class Sorter:
 
     # ---- refinement
     def match(self, features=True, chunks=None, thr=None):
-        m = Matcher(self.rec, self.W, self.TT, self.chans[self.pk], GRID, lambda i, z: self.motion.at(np.full(len(z), (i + .5) * self.rec.STEP), z), self.depth, thr=thr or self.thr)
+        m = Matcher(self.rec, self.W, self.TT, self.chans[self.pk], GRID, lambda i, z, f: self.motion.at(np.full(len(z), (i + f) * self.rec.STEP), z), self.depth, thr=thr or self.thr)
         r = m.run(chunks, features=features); r["st"] += Dt.PRE - int(np.argmax(np.abs(self.W[0]))); return r
 
     def refit(self, r, relocate=True):
@@ -153,14 +153,18 @@ class Sorter:
         return nm
 
     def prune(self, r, min_norm=4.5):
-        nr = np.sqrt((self.TT[len(GRID) // 2] ** 2).sum((1, 2))) if False else np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); k = (self.n >= self.min_spikes) & (nr > min_norm); d = int((~k).sum()); self.keep(r, k); return d
+        nr = np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); k = (self.n >= self.min_spikes) & (nr > min_norm); d = int((~k).sum()); self.keep(r, k); return d
 
     def discover(self, r, thr=5.0):
         """Detect and cluster what the current templates leave unexplained; append the resulting units."""
         rec = self.rec; det = Dt.Detector(rec, self.W, self.U, self.chans, thr); ch = self.chans[self.pk]; nt = self.W.shape[1]; st0 = r["st"] - Dt.PRE + rec.PAD
         def prep(i):
-            x = rec.chunk(i).cpu().numpy().copy(); lo, hi = np.searchsorted(r["st"], [i * rec.STEP - rec.PAD - 100, (i + 1) * rec.STEP + rec.PAD + 100]); d = self.motion.at(np.full(len(self.depth), (i + .5) * rec.STEP), self.depth)
-            T = self.TT[np.arange(len(d)), np.clip(np.round(d - GRID[0]), 0, len(GRID) - 1).astype(int)]; subtract(x, st0[lo:hi] - i * rec.STEP, r["cl"][lo:hi], r["am"][lo:hi], np.einsum("klp,pt->ktl", T, self.W).astype("f4"), ch, nt); return x
+            x = rec.chunk(i).cpu().numpy().copy(); lo, hi = np.searchsorted(r["st"], [i * rec.STEP - rec.PAD - 100, (i + 1) * rec.STEP + rec.PAD + 100]); sg = rec.STEP // 10; t = r["st"][lo:hi]; b = t // sg; u, inv = np.unique(b, return_inverse=True)
+            D = np.round(np.stack([self.motion.at(np.full(len(self.depth), (v + .5) * sg), self.depth) for v in u]) / 2) if len(u) else np.zeros((0, 1)); g = {}; w = np.array([g.setdefault(v.tobytes(), len(g)) for v in D], int); K = len(self.depth)
+            for q in range(len(g)):  # subtract with templates at the displacement of each time segment
+                T = self.TT[np.arange(K), np.clip(np.round(2 * D[np.argmax(w == q)] - GRID[0]), 0, len(GRID) - 1).astype(int)]; k = w[inv] == q
+                subtract(x, st0[lo:hi][k] - i * rec.STEP, r["cl"][lo:hi][k], r["am"][lo:hi][k], np.einsum("klp,pt->ktl", T, self.W).astype("f4"), ch, nt)
+            return x
         out = []
         with ThreadPoolExecutor(6) as ex:
             q = []; todo = iter(range(rec.n_chunks)); i = 0
@@ -180,13 +184,13 @@ class Sorter:
     def refine_motion(self, r, bin_s=None, sd=1.0, max_n=1500000):
         """Maximum-likelihood displacement given the templates: each spike contributes a quadratic in displacement."""
         m = self.motion; rec = self.rec; bs = int((bin_s or m.bin / rec.fs) * rec.fs); T = int(np.ceil(rec.n / bs)); nw = len(m.z); n = len(r["st"]); s = np.arange(n) if n <= max_n else np.sort(self.rng.choice(n, max_n, False))
-        off = np.arange(-6, 7, 2); d = self.motion.at(r["st"][s], self.depth[r["cl"][s]]); L = np.zeros((len(s), len(off)), "f4"); TTt = torch.tensor(self.TT, device=rec.dev)
+        off = np.arange(-12, 13, 2); d = self.motion.at(r["st"][s], self.depth[r["cl"][s]]); L = np.zeros((len(s), len(off)), "f4"); TTt = torch.tensor(self.TT, device=rec.dev)
         for a in range(0, len(s), 20000):
             j = s[a:a + 20000]; F = torch.tensor(r["F"][j].astype("f4"), device=rec.dev); c = torch.tensor(r["cl"][j], device=rec.dev).long()
             for q, o in enumerate(off):
                 gi = torch.tensor(np.clip(np.round(d[a:a + 20000] + o - GRID[0]), 0, len(GRID) - 1).astype("i8"), device=rec.dev); t = TTt[c, gi]; L[a:a + 20000, q] = ((F * t).sum((1, 2)) - 0.5 * (t ** 2).sum((1, 2))).cpu().numpy()
-        L -= L.max(1, keepdims=True); p = np.exp(L); p /= p.sum(1, keepdims=True); mu = p @ off; v = p @ off ** 2 - mu ** 2 + 1.0; pv = 16.0  # moments under a flat prior on the offset grid
-        h = np.maximum(1 / v - 1 / pv, 0); g = mu / v; ok = h > 0; g = g / np.maximum(h, 1e-6) * ok; g = np.clip(g, -8, 8); h = np.minimum(h, 0.5) * ok * 0.5; tgt = d + g
+        L -= L.max(1, keepdims=True); p = np.exp(L); p /= p.sum(1, keepdims=True); mu = p @ off; v = p @ off ** 2 - mu ** 2 + 1.0; pv = np.var(off) + 1.0  # moments under a flat prior on the offset grid
+        h = np.maximum(1 / v - 1 / pv, 0); g = mu / v; ok = h > 0; g = g / np.maximum(h, 1e-6) * ok; g = np.clip(g, -14, 14); h = np.minimum(h, 0.5) * ok * 0.5; tgt = d + g
         b = r["st"][s] // bs; x = np.clip(np.interp(self.depth[r["cl"][s]], m.z, np.arange(nw)), 0, nw - 1); j0 = np.minimum(x.astype(int), max(nw - 2, 0)); f = x - j0; N = T * nw
         from scipy.sparse import coo_matrix, diags, kron, eye
         from scipy.sparse.linalg import spsolve
@@ -197,6 +201,8 @@ class Sorter:
         new = spsolve(A.tocsc(), rhs).reshape(T, nw); new -= np.median(new - np.repeat(m.disp, max(1, round(m.bin / bs)), 0)[:T]) if T != len(m.disp) else np.median(new - m.disp)
         ch = np.sqrt(np.mean((new - (m.disp if T == len(m.disp) else np.repeat(m.disp, round(m.bin / bs), 0)[:T])) ** 2)); self.motion = Mo.Motion(new, m.z, bs); return round(float(ch), 2)
 
+    motion_kw = dict(bin_s=0.2, sd=0.5)
+
     def run(self, out=None, iters=5, cache=None, evaluate=None):
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
         S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.log("templates")
@@ -206,7 +212,7 @@ class Sorter:
             if it == iters - 1: break
             d = self.prune(r); s = self.split(r); m = [self.merge(r)]
             while m[-1] and len(m) < 6: m.append(self.merge(r))
-            d += self.prune(r); mv = self.refine_motion(r) if it >= 1 else 0; nd = self.discover(r) if it in (0, 1, 2) and it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
+            d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r) if it in (0, 1, 2) and it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
         self.r = r
         if out:
             os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o])

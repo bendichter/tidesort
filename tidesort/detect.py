@@ -8,14 +8,19 @@ NT, PRE = 61, 25
 
 def _localmax(x, dt, nbmask):
     """x (C,T): True where x is the max within +-dt samples and neighboring channels."""
-    m = Fn.max_pool1d(x[None], 2 * dt + 1, 1, dt)[0]
-    n = torch.stack([m[j].amax(0) for j in nbmask])
-    return x >= n
+    m = Fn.max_pool1d(x[None], 2 * dt + 1, 1, dt)[0]; ok = torch.ones_like(x, dtype=torch.bool)
+    for a in range(0, len(x), 96): ok[a:a + 96] = x[a:a + 96] >= m[nbmask[a:a + 96]].amax(1)
+    return ok
+
+
+def _nbidx(d, r, device):
+    """(C, max neighbours) index table, padded with the channel itself."""
+    nb = [np.flatnonzero(x < r) for x in d]; m = max(map(len, nb)); return torch.tensor(np.stack([np.r_[x, np.full(m - len(x), i)] for i, x in enumerate(nb)]), device=device)
 
 
 def learn_basis(rec, P=8, J=8, n_chunks=12, thr=5.5, seed=0):
     """Temporal PCs (P,NT), and J unit-norm prototype shapes expressed in that basis (J,P)."""
-    d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = [torch.tensor(np.flatnonzero(r < 60), device=rec.dev) for r in d]
+    d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = _nbidx(d, 60, rec.dev)
     sn = []
     for i in np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int)):
         x = rec.chunk(i).T.contiguous(); a = (-x)
@@ -37,17 +42,16 @@ class Detector:
         g = rec.geom; d = np.linalg.norm(g[:, None] - g[None], axis=-1); dev = rec.dev
         S = np.stack([np.exp(-d ** 2 / (2 * s ** 2)) for s in sizes]); S[S < 0.02] = 0; S /= np.linalg.norm(S, axis=2, keepdims=True)
         self.S = torch.tensor(S, dtype=torch.float32, device=dev)
-        self.nb = [torch.tensor(np.flatnonzero(r < radius), device=dev) for r in d]
+        self.nb = _nbidx(d, radius, dev)
         self.wt = torch.tensor(W[:, None], device=dev); self.Ut = torch.tensor(U, device=dev); self.ct = torch.tensor(chans, device=dev).long()
 
     def detect(self, i, Y=None):
         """Returns times (recording samples, at trough), channel, score, features (n, L, P) for chunk i."""
         rec = self.rec
         if Y is None: Y = Fn.conv1d(rec.chunk(i).T[:, None], self.wt)
-        best = torch.zeros((rec.nc, Y.shape[-1]), device=rec.dev)
-        for u in self.Ut:
-            z = torch.einsum("p,cpt->ct", u, Y)
-            for s in self.S: best = torch.maximum(best, s @ z)
+        Z = (self.Ut @ Y).transpose(0, 1).contiguous(); best = torch.zeros((rec.nc, Y.shape[-1]), device=rec.dev)  # (J,C,T)
+        for s in self.S:
+            for z in Z: best = torch.maximum(best, s @ z)
         pk = _localmax(best, self.dt, self.nb) & (best > self.thr); pk[:, :rec.PAD - PRE] = False; pk[:, rec.PAD - PRE + rec.STEP:] = False
         c, t = torch.nonzero(pk, as_tuple=True); F = Y[self.ct[c], :, t[:, None]]
         o = torch.argsort(t); st = t[o].cpu().numpy() + i * rec.STEP - rec.PAD + PRE; k = (st >= 0) & (st < rec.n)

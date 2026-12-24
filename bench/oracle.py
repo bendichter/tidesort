@@ -31,8 +31,8 @@ db = np.clip(np.round((Dch[st // fb, cb[cl]] + 24) / 2), 0, len(bins) - 1).astyp
 S, N = T.bin_stats(F, cl, db, K, len(bins)); TT = T.fit(S, N, chans, geom, bins, grid); print("templates", time.time() - t0)
 nrm = np.sqrt((TT ** 2).sum((2, 3)).mean(1)); print("norm good", np.percentile(nrm[:ng], [0, 10, 50, 90]).round(1), "mua", np.percentile(nrm[ng:], [0, 10, 50, 90]).round(1))
 class Disp:
-    def __call__(s, i, depth): return Dch[min(int((i + .5) * 60000 / fb), len(Dch) - 1), cb]
-m = Matcher(rec, W, TT, chans, grid, Disp(), yc[cb])
+    def __call__(s, i, depth, f): return Dch[int(np.clip((i + f) * 60000 / fb, 0, len(Dch) - 1)), cb]
+m = Matcher(rec, W, TT, chans, grid, Disp(), yc[cb], thr=float(sys.argv[4]) if len(sys.argv) > 4 else 36.0)
 for it in range(2):
     r = m.run(range(nch_use), features=True); print("match", time.time() - t0, len(r["st"]))
     r["st"] = r["st"] - int(np.argmax(np.abs(W[0]))) + PRE

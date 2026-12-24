@@ -1,0 +1,1 @@
+for k in $1; do timeout 2400 .venv/bin/python bench/dev.py /Volumes/Data/spikesort-bench/dev/$k 5 > /Volumes/Data/spikesort-bench/dev/tide_$k.log 2>&1 || echo FAILED $k >> /Volumes/Data/spikesort-bench/dev/tide_$k.log; done

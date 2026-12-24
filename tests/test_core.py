@@ -1,0 +1,97 @@
+import os, sys
+import numpy as np
+import pytest
+import torch
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")); sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bench"))
+from tidesort import cluster as Cl, motion as Mo, templates as Tp
+from tidesort.preprocess import Recording
+from score import score
+from simulate import np1_geometry
+
+
+@pytest.fixture(scope="module")
+def noise_rec(tmp_path_factory):
+    """8 s of spatially and temporally correlated noise."""
+    rng = np.random.default_rng(0); g = np1_geometry(32); n = 240000; x = rng.standard_normal((n, 32)).astype("f4"); f = np.fft.rfft(x, axis=0); k = np.arange(len(f)); f *= (1 / np.sqrt(1 + k / 500))[:, None]
+    x = np.fft.irfft(f, n, axis=0); C = np.exp(-np.linalg.norm(g[:, None] - g[None], axis=-1) / 60); x = x / x.std() @ np.linalg.cholesky(C).T * 100
+    p = tmp_path_factory.mktemp("r") / "x.bin"; x.astype("i2").tofile(p); return Recording(str(p), g, device=torch.device("cpu"), cmr=False)
+
+
+def test_whitening_gives_unit_uncorrelated_noise(noise_rec):
+    x = noise_rec.chunk(1)[3000:-3000].numpy(); C = np.cov(x.T); assert abs(np.diag(C).mean() - 1) < 0.1
+    off = C - np.diag(np.diag(C)); assert np.abs(off).max() < 0.15
+    ac = [np.mean(x[k:] * x[:-k]) for k in (1, 2, 5, 10)]; assert np.abs(ac).max() < 0.25
+
+
+def _brute(st0, cl0, st1, cl1, dt=6):
+    best = []
+    for u in np.unique(cl0):
+        a = st0[cl0 == u]; s = -9
+        for v in np.unique(cl1):
+            b = st1[cl1 == v]; n = (np.abs(b[:, None] - a[None]).min(1) <= dt).sum(); s = max(s, 1 - max(0, 1 - n / len(a)) - max(0, 1 - n / len(b)))
+        best.append(s)
+    return np.array(best)
+
+
+def test_score_matches_brute_force():
+    rng = np.random.default_rng(1); st0 = np.sort(rng.integers(0, 200000, 2000)); cl0 = rng.integers(0, 8, 2000); k = rng.random(2000) < .8
+    st1 = st0[k] + rng.integers(-8, 9, k.sum()); cl1 = np.where(rng.random(k.sum()) < .9, cl0[k], 9); assert np.allclose(score(st0, cl0, st1, cl1)["score"], _brute(st0, cl0, st1, cl1))
+
+
+def test_score_matches_kilosort_nmatch():
+    p = os.path.expanduser("~/dev/Kilosort/kilosort/bench.py")
+    if not os.path.exists(p): pytest.skip("Kilosort checkout not available")
+    src = open(p).read(); a = src.index("@njit\ndef nmatch"); ns = {}; exec("import numpy as np\nfrom numba import njit\n" + src[a:src.index("def match_neuron")], ns)
+    rng = np.random.default_rng(2); a = np.unique(rng.integers(0, 10**6, 3000)); b = np.unique(a[rng.random(len(a)) < .9] + rng.integers(-7, 8)); n = ns["nmatch"](a, b, dt=6)[0]
+    r = score(a, np.zeros(len(a), int), b, np.zeros(len(b), int)); assert abs(r["M"][0, 0] - n) <= 0.002 * n
+
+
+def test_perfect_and_disjoint():
+    t = np.arange(100, 100000, 500); c = np.arange(len(t)) % 3; assert np.allclose(score(t, c, t, c)["score"], 1); assert (score(t, c, t + 200, c)["score"] <= 0).all()
+
+
+def test_valley_separates_two_units_but_not_one():
+    rng = np.random.default_rng(0)
+    for n in (100, 1000, 10000):
+        assert Cl.valley(rng.standard_normal(n))[0] < 0.1; assert Cl.valley(np.r_[rng.standard_normal(n), rng.standard_normal(n) + 6])[0] > 0.6
+
+
+def test_refractory_ratio():
+    rng = np.random.default_rng(0); t = np.cumsum(90 + rng.exponential(1500, 40000)).astype("i8"); a, b = t[::2], t[1::2]; assert Cl.refractory(a, b)[0] < 0.1
+    c = np.sort(rng.integers(0, t[-1], 20000)); q, x = Cl.refractory(a, c); assert 0.8 < q < 1.2 and x > 50
+
+
+def test_split_unit_only_when_structure_exceeds_noise():
+    rng = np.random.default_rng(0); E = rng.standard_normal((4000, 64)); assert Cl.split_unit(E, None, np.random.default_rng(0)) is None
+    E[:1000, 3] += 7; lab = Cl.split_unit(E, None, np.random.default_rng(0)); assert lab is not None and (np.bincount(lab) >= 900).sum() == 2
+
+
+def test_template_fit_recovers_translating_field():
+    g = np1_geometry(48); ch = Tp.neighbors(g, 24)[[20]]; bins = np.arange(-20, 21, 2.0); grid = np.arange(-20, 21, 1.0); f = lambda d: 8 * np.exp(-((g[ch[0], 0] - 35) ** 2 + (g[ch[0], 1] + d - g[20, 1]) ** 2) / (2 * 25 ** 2))
+    rng = np.random.default_rng(0); d = rng.uniform(-12, 12, 3000); F = np.stack([f(x) for x in d])[:, :, None] + rng.standard_normal((3000, 24, 1)); db = np.round((d + 20) / 2).astype(int)
+    S, N = Tp.bin_stats(F.astype("f4"), np.zeros(3000, int), db, 1, len(bins)); T = Tp.fit(S, N, ch, g, bins, grid)[0]; k = np.abs(grid) <= 12
+    assert np.sqrt(np.mean((T[k, :, 0] - np.stack([f(x) for x in grid[k]])) ** 2)) < 0.25
+
+
+def test_motion_interpolates_in_depth():
+    m = Mo.Motion(np.array([[0, 10], [5, 15]]), [100, 200], 1000); assert np.allclose(m.at([0, 1500], [150, 200]), [5, 15]); assert np.allclose(m.at([10**6], [0]), [5])
+
+
+def _pursue_pair(gap):
+    from tidesort.match import _pursue
+    nt, T = 21, 2048; w = np.hanning(nt); s = np.stack([3 * w, 9 * w * np.linspace(-1, 1, nt)]).astype("f4"); N = (s ** 2).sum(1)[None]; assert N.min() > 20  # both well above threshold
+    true = [(500, 0), (500 + gap, 1), (1200, 0)]; x = np.zeros(T, "f4")
+    for t, k in true: x[t:t + nt] += s[k]
+    B = np.stack([np.correlate(x, u, "valid") for u in s]).astype("f4")
+    G = np.stack([np.correlate(s[k], s[j], "full") for k in range(2) for j in range(2)]).astype("f4")  # correlation of j with a spike of k, by lag
+    st, cl, am, _ = _pursue(B, N, 100.0, np.full(2, 6.0, "f4"), np.array([0, 2, 4]), np.array([0, 1, 0, 1], "i4"), G[None], np.zeros(1, int), T, nt, 64, 64 + 32 * 58, 5, 100)
+    return sorted(zip(st.tolist(), cl.tolist())), true, am
+
+
+def test_pursuit_resolves_overlaps():
+    for gap in (10, 14, 18):
+        got, true, am = _pursue_pair(gap); assert got == true and np.allclose(am, 1, atol=.1)
+
+
+def test_pursuit_near_coincident_overlap():
+    got, true, am = _pursue_pair(7); assert got == true and np.allclose(am, 1, atol=.1)
