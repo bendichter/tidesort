@@ -11,7 +11,7 @@ class Flat:  # exact kNN in torch (faiss clashes with torch's OpenMP on macOS)
         return None, torch.cat(out).numpy()
 class F: IndexFlatL2 = Flat
 cq.faiss = F
-binf, gt, out, dev = sys.argv[1:5]
+binf, gt, out, dev = sys.argv[1:5]; nb = int(sys.argv[5]) if len(sys.argv) > 5 else 5
 if dev == "mps":  # the installed Kilosort only queries CUDA for memory; answer for the Apple GPU instead
     from types import SimpleNamespace
     torch.cuda.get_device_properties = lambda d=None: SimpleNamespace(name='Apple GPU', total_memory=int(torch.mps.recommended_max_memory()))
@@ -33,7 +33,7 @@ if dev == "mps":  # the installed Kilosort only queries CUDA for memory; answer 
                     a = tuple(x.astype("float32") if isinstance(x, np.ndarray) and x.dtype == np.float64 else x for x in a)
                 return f(*a, **k)
             return g
-        if _n != "from_numpy": setattr(torch, _n, _mk(getattr(torch, _n))); nb = int(sys.argv[5]) if len(sys.argv) > 5 else 5
+        if _n != "from_numpy": setattr(torch, _n, _mk(getattr(torch, _n)))
 g = np.load(gt)["geom"]; n = len(g); nchan = 385 if n == 384 else n
 probe = dict(chanMap=np.arange(n), xc=g[:, 0].astype("f4"), yc=g[:, 1].astype("f4"), kcoords=np.zeros(n), n_chan=nchan)
 t = time.time()
