@@ -164,6 +164,24 @@ class Sorter:
             self.refit(r); self.keep(r, self.n > 0)
         return nm
 
+    def satellites(self, r, lo=6, hi=100, width=4, frac=0.5, ratio=0.6):
+        """Units that are echoes of larger ones: most of their spikes sit at a fixed nonzero lag from a larger neighbor.
+        These are parts of big spikes that a template does not cover (slow tails past the window), not neurons."""
+        K = len(self.TT); nr = np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); o = np.lexsort((r["st"], r["cl"])); e = np.searchsorted(r["cl"][o], np.arange(K + 1)); z = self.rec.geom[self.pk][:, 1]; bad = np.zeros(K, bool)
+        def one(k):
+            a = r["st"][o[e[k]:e[k + 1]]]
+            if len(a) < 10: return False
+            a = a if len(a) < 5000 else a[:: len(a) // 5000]; tot = 0.0
+            for j in np.flatnonzero((nr * ratio > nr[k]) & (np.abs(z - z[k]) < 200)):
+                b = r["st"][o[e[j]:e[j + 1]]]
+                i0, i1 = np.searchsorted(b, a - hi), np.searchsorted(b, a + hi + 1); m = i1 - i0
+                if m.sum() < 0.03 * len(a): continue
+                q = np.repeat(np.arange(len(a)), m); d = a[q] - b[np.arange(m.sum()) - np.repeat(np.cumsum(m) - m, m) + np.repeat(i0, m)]; h = np.convolve(np.bincount(d + hi, minlength=2 * hi + 1), np.ones(2 * width + 1), "same"); lag = np.abs(np.arange(-hi, hi + 1))
+                x = h[lag >= lo].max() - np.median(h); tot += x if x > 0.03 * len(a) and x > 5 * np.sqrt(np.median(h) + 1) else 0  # echoes of several large units can share one template
+                if tot > frac * len(a): return True
+            return False
+        with ThreadPoolExecutor(12) as ex: return np.array(list(ex.map(one, range(K))), bool)
+
     def prune(self, r, min_norm=4.5):
         nr = np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); k = (self.n >= self.min_spikes) & (nr > min_norm); d = int((~k).sum()); self.keep(r, k); return d
 
@@ -221,7 +239,7 @@ class Sorter:
         for it in range(iters):
             r = self.match(); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "resid", round(float(np.median(r["R"])) / self.TT[0, 0].size, 3)); self.refit(r)
             if evaluate: evaluate(r["st"], r["cl"])
-            if it == iters - 1: break
+            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); self.log("  final prune", d, "echoes", int(x.sum())); break  # echo templates stay in the model until here: they absorb the tails
             d = self.prune(r); s = self.split(r); m = [self.merge(r)]
             while m[-1] and len(m) < 6: m.append(self.merge(r))
             d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r) if it in (0, 1, 2) and it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")

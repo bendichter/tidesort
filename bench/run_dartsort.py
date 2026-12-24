@@ -15,6 +15,7 @@ if __name__ == "__main__":
             def __torch_function__(self, f, types, a=(), k=None):
                 k = dict(k or {}); m = any(on(x) for x in a) or any(on(x) for x in k.values()) or any("mps" in str(x) for x in list(a) + list(k.values()) if isinstance(x, (str, torch.device)))
                 if m:
+                    if k.get("non_blocking"): k["non_blocking"] = False  # asynchronous copies to this GPU can read freed memory
                     if f is torch.Tensor.double: return a[0].float()
                     a = tuple(x.float() if isinstance(x, torch.Tensor) and x.dtype == F64 else torch.float32 if x is F64 else torch.complex64 if x is C128 else x for x in a)
                     k = {q: (torch.float32 if x is F64 else torch.complex64 if x is C128 else x.float() if isinstance(x, torch.Tensor) and x.dtype == F64 and q != "out" else x) for q, x in k.items()}
