@@ -8,6 +8,6 @@ from score import score, summary
 if __name__ == "__main__":
     d = sys.argv[1]; it = int(sys.argv[2]) if len(sys.argv) > 2 else 5; out = d + "/" + (sys.argv[3] if len(sys.argv) > 3 else "tide"); z = np.load(d + "/gt.npz"); g = z["geom"]; t = time.time()
     rec = Recording(d + "/data.bin", g, n_file_channels=385 if len(g) == 384 else len(g))
-    s = Sorter(rec); r = s.run(out, iters=it)  # ground truth is used only below, after sorting has finished
+    s = Sorter(rec); r = s.run(out, iters=it, cache=os.environ.get("TIDE_CACHE"))  # ground truth is used only below, after sorting has finished
     sec = time.time() - t; x = score(z["st"], z["cl"], r["st"], r["cl"]); res = dict(summary(x, r["st"], r["cl"]), seconds=round(sec), peak_gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 1))
     json.dump(res, open(out + "/result.json", "w")); print("RESULT", json.dumps(res)); np.savez(out + "/model.npz", TT=s.TT, pk=s.pk, depth=s.depth, disp=s.motion.disp, z=s.motion.z, score=x["score"], fn=x["fn"], fp=x["fp"])

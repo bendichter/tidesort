@@ -2,8 +2,6 @@
 import numpy as np
 import torch
 from scipy.ndimage import gaussian_filter1d
-from scipy.sparse import coo_matrix, diags, eye, kron
-from scipy.sparse.linalg import spsolve
 
 
 class Motion:
@@ -18,7 +16,7 @@ class Motion:
         return self.disp[b, j] * (1 - f) + self.disp[b, j + 1] * f
 
 
-def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, smooth=1.0):
+def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, smooth=1.0, sweeps=8, sd_nb=3.0, neff=5.0):
     """Cross-correlate every pair of time bins in overlapping depth windows, then solve for smooth motion."""
     bs = int(bin_s * rec.fs); T = int(np.ceil(rec.n / bs)); z0, z1 = rec.geom[:, 1].min() - 40, rec.geom[:, 1].max() + 40
     nz = int(np.ceil((z1 - z0) / dy)); na = 6; la = np.log(amp); q = np.quantile(la, np.linspace(0, 1, na + 1)[1:-1]); ab = np.searchsorted(q, la)
@@ -35,16 +33,21 @@ def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, s
             k0 = k.clamp(1, 2 * M - 1); g = lambda o: torch.gather(cc, 2, (k0 + o)[..., None])[..., 0]
             off = 0.5 * (g(-1) - g(1)) / (g(-1) - 2 * g(0) + g(1)).clamp(max=-1e-6)
             D[w, a:a + 32] = ((k0 + off - M) * dy).cpu().numpy(); Cw[w, a:a + 32] = v.cpu().numpy()  # raster(t2) shifted by D relative to t1
-    p = np.zeros((T, nw)); ii, jj = np.triu_indices(T, 1); dt = jj - ii
-    A = [None] * nw; b = [None] * nw
-    for w in range(nw):
-        c = Cw[w][ii, jj]; thr = np.quantile(c, 0.3); wt = np.where(c > thr, np.maximum(c, 0) ** 3, 0) ; y = D[w][ii, jj]
-        for it in range(4):  # robust reweighting
-            L = coo_matrix((-wt, (ii, jj)), (T, T)); L = L + L.T; L = L - diags(np.asarray(L.sum(1)).ravel())
-            rhs = np.bincount(jj, wt * y, T) - np.bincount(ii, wt * y, T); lap = diags([np.r_[1, 2 * np.ones(T - 2), 1], -np.ones(T - 1), -np.ones(T - 1)], [0, 1, -1])
-            lam = smooth * wt.sum() / T * .05
-            p[:, w] = np.linalg.solve((L + lam * lap).toarray() + 1e-4 * np.eye(T) * wt.sum() / T, rhs); r = y - (p[jj, w] - p[ii, w])
-            wt = np.where(c > thr, np.maximum(c, 0) ** 3, 0) / (1 + (r / 3) ** 2)
-        p[:, w] -= np.median(p[:, w])
+    # Windows are solved in turn. Each is weighted by how well its own pairwise shifts agree, and pulled toward its neighbors,
+    # so windows with few spikes (probe tip, outside the brain) follow the rest of the probe and cannot wander off alone.
+    p = np.zeros((T, nw)); ii, jj = np.triu_indices(T, 1); lap = np.diag(np.r_[1., 2 * np.ones(T - 2), 1.]) - np.eye(T, k=1) - np.eye(T, k=-1); W0 = []
+    for w in range(nw): c = Cw[w][ii, jj]; W0.append(np.where(c > np.quantile(c, 0.3), np.maximum(c, 0) ** 3, 0))
+    s2 = np.ones(nw); solved = np.zeros(nw, bool)
+    for it in range(4 + sweeps):
+        for w in range(nw):
+            y = D[w][ii, jj]; wt = W0[w]
+            if solved[w]: wt = wt / (1 + ((y - (p[jj, w] - p[ii, w])) / 3) ** 2)
+            L = np.zeros((T, T)); L[ii, jj] = -wt; L += L.T; L[np.diag_indices(T)] = -L.sum(1); m = wt.sum() / T; rhs = np.bincount(jj, wt * y, T) - np.bincount(ii, wt * y, T)
+            A = L + smooth * m * .05 * lap + 1e-4 * m * np.eye(T)
+            if it >= 4 and nw > 1:  # m / s2 * neff is the precision per bin of this window's own evidence
+                nb = [v for v in (w - 1, w + 1) if 0 <= v < nw]; k = m * s2[w] / neff / sd_nb ** 2
+                A[np.diag_indices(T)] += k * len(nb); rhs = rhs + k * p[:, nb].sum(1)
+            p[:, w] = np.linalg.solve(A, rhs); p[:, w] -= np.median(p[:, w]); solved[w] = True
+            r = np.abs(y - (p[jj, w] - p[ii, w])); s2[w] = (np.median(r[W0[w] > 0]) / 0.6745) ** 2 + 0.05
     # raster depth moves with the tissue; templates are sampled at y_c + disp, so displacement is minus the spike-depth shift
-    return Motion(-p, cen, bs)
+    mo = Motion(-p, cen, bs); mo.noise = np.sqrt(s2); return mo
