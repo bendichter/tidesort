@@ -1,0 +1,214 @@
+"""The full sorter: detect -> motion -> initial clusters -> iterate (match, split, merge, discover)."""
+import json, os, time
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+import torch
+from joblib import Parallel, delayed
+from . import cluster as Cl, detect as Dt, motion as Mo, templates as Tp
+from .match import Matcher, subtract
+from .preprocess import Recording
+
+BINS = np.arange(-40, 41, 2.0); GRID = np.arange(-40, 40.5, 1.0)
+
+
+def _kern(a, b, ls=20.0): return np.exp(-((a[:, None] - b[None]) ** 2).sum(-1) / (2 * ls ** 2))
+
+
+def _window_job(X, z, core, nn, seed, res):
+    lab = Cl.leiden_labels(nn, res=res, seed=seed); return Cl.merge_unimodal(X, lab, rng=np.random.default_rng(seed))
+
+
+class Sorter:
+    def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=36.0):
+        self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
+        self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
+
+    def log(self, *a): self._log(f"[{time.time() - self.t0:6.1f}s]", *a, flush=True) if self._log is print else self._log(*a)
+
+    # ---- initial stage
+    def detect(self, thr=6.0, cache=None):
+        if cache and os.path.exists(cache + ".npz"):
+            z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
+        self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
+        for i in range(self.rec.n_chunks):
+            st, ch, sc, F = det.detect(i); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, F.astype("f2")))
+        self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st))
+        if cache: np.savez(cache + ".npz", W=self.W, U=self.U, st=self.st, ch=self.ch, pos=self.pos, amp=self.amp); np.save(cache + "_F.npy", self.F)
+
+    def register(self, idx, delta, center):
+        """Features of spikes idx interpolated to zero displacement on the channels around `center`."""
+        g = self.rec.geom; tgt = np.argsort(np.linalg.norm(g - center, axis=1), kind="stable")[:self.chans.shape[1]]; out = np.zeros((len(idx), len(tgt), len(self.W)), "f4")
+        db = np.round(delta / 2).astype(int); key = self.ch[idx].astype("i8") * 1000 + db + 500
+        for k in np.unique(key):
+            j = np.flatnonzero(key == k); src = g[self.chans[k // 1000]] + [0, 2 * (k % 1000 - 500)]
+            M = np.linalg.solve(_kern(src, src) + 0.1 * np.eye(len(src)), _kern(src, g[tgt])).T
+            out[j] = np.einsum("tl,nlp->ntp", M.astype("f4"), self.F[idx[j]].astype("f4"))
+        return out, tgt
+
+    def initial_clusters(self, spacing=40.0, half=45.0, max_n=30000, dims=20, res=2.0):
+        d = self.motion.at(self.st, self.pos[:, 1]); zr = self.pos[:, 1] + d; g = self.rec.geom; cs = np.arange(g[:, 1].min(), g[:, 1].max() + spacing, spacing); jobs = []
+        for w, c in enumerate(cs):
+            idx = np.flatnonzero(np.abs(zr - c) < half)
+            if len(idx) < 100: continue
+            if len(idx) > max_n: idx = np.sort(self.rng.choice(idx, max_n, False))
+            X, _ = self.register(idx, d[idx], np.array([g[:, 0].mean(), c])); X = X[:, :24].reshape(len(idx), -1); X -= X.mean(0); u, V = np.linalg.eigh(X.T @ X); X = X @ V[:, ::-1][:, :dims]
+            jobs.append((idx, zr[idx], (c - spacing / 2, c + spacing / 2), X, Cl.leiden(X, device=self.rec.dev)))
+        self.log("windows", len(jobs)); labs = Parallel(12)(delayed(_window_job)(j[3], j[1], j[2], j[4], self.seed, res) for j in jobs); S = []
+        for (idx, z, (a, b), X, _), lab in zip(jobs, labs):
+            for k in range(lab.max() + 1):
+                m = lab == k
+                if m.sum() >= 15 and a <= np.median(z[m]) < b: S.append(idx[m])
+        self.log("initial clusters", len(S)); return S
+
+    def templates_from_groups(self, S):
+        """Templates for groups of detected spikes (features live on each spike's own channel set)."""
+        g = self.rec.geom; K, L, P = len(S), self.chans.shape[1], len(self.W); pk = np.zeros(K, int); depth = np.zeros(K, "f4"); SS = np.zeros((K, len(BINS), L, P), "f4"); N = np.zeros((K, len(BINS)), "f4")
+        for k, s in enumerate(S):
+            depth[k] = np.median(self.pos[s, 1] + self.motion.at(self.st[s], self.pos[s, 1])); pk[k] = np.argmin(np.hypot(g[:, 0] - np.median(self.pos[s, 0]), g[:, 1] - depth[k])); tgt = self.chans[pk[k]]
+            db = np.clip(np.round((self.motion.at(self.st[s], depth[k]) - BINS[0]) / 2), 0, len(BINS) - 1).astype(int)
+            pos_in = np.full(self.rec.nc, -1)
+            for c in np.unique(self.ch[s]):
+                j = np.flatnonzero(self.ch[s] == c); pos_in[:] = -1; pos_in[self.chans[c]] = np.arange(L); m = pos_in[tgt]; ok = m >= 0; F = np.zeros((len(j), L, P), "f4"); F[:, ok] = self.F[s[j]][:, m[ok]]
+                if ok.mean() < .7: continue
+                np.add.at(SS[k], db[j], F); np.add.at(N[k], db[j], 1)
+        TT = Tp.fit(SS, N, self.chans[pk], g, BINS, GRID); return TT, pk, depth
+
+    # ---- refinement
+    def match(self, features=True, chunks=None, thr=None):
+        m = Matcher(self.rec, self.W, self.TT, self.chans[self.pk], GRID, lambda i, z: self.motion.at(np.full(len(z), (i + .5) * self.rec.STEP), z), self.depth, thr=thr or self.thr)
+        r = m.run(chunks, features=features); r["st"] += Dt.PRE - int(np.argmax(np.abs(self.W[0]))); return r
+
+    def refit(self, r, relocate=True):
+        """Re-estimate templates from cleaned features; recentre channel sets when the peak moved."""
+        K = len(self.TT); d = self.motion.at(r["st"], self.depth[r["cl"]]); r["d"] = d; db = np.clip(np.round((d - BINS[0]) / 2), 0, len(BINS) - 1).astype(int)
+        S, N = Tp.bin_stats(r["F"], r["cl"], db, K, len(BINS)); self.TT = Tp.fit(S, N, self.chans[self.pk], self.rec.geom, BINS, GRID); self.n = N.sum(1).astype(int)
+
+    def keep(self, r, k):
+        """Keep units in mask k, renumbering spikes in r."""
+        m = np.full(len(k), -1); m[k] = np.arange(k.sum()); s = m[r["cl"]] >= 0
+        for q in list(r): r[q] = r[q][s]
+        r["cl"] = m[r["cl"]].astype("i4"); self.TT, self.pk, self.depth, self.n = self.TT[k], self.pk[k], self.depth[k], self.n[k]
+
+    def split(self, r, thr=0.3):
+        o = np.argsort(r["cl"], kind="stable"); e = np.searchsorted(r["cl"][o], np.arange(len(self.TT) + 1)); g0 = len(GRID) // 2
+        def one(k):
+            j = o[e[k]:e[k + 1]]
+            if len(j) < 2 * self.min_spikes: return None
+            gi = np.clip(np.round(r["d"][j] - GRID[0]), 0, len(GRID) - 1).astype(int); T = self.TT[k]; nrg = (T[g0] ** 2).sum(1); c = np.sort(np.argsort(-nrg)[:16])
+            E = (r["F"][j][:, c].astype("f4") - T[gi][:, c]).reshape(len(j), -1); lab = Cl.split_unit(E, r["st"][j], np.random.default_rng(k), min_n=self.min_spikes, thr=thr)
+            if lab is None: return None
+            n = np.bincount(lab); big = np.argsort(-n); main = big[0]; out = []
+            for b in big[1:]:  # a part that shares refractoriness with the rest is the same neuron
+                if n[b] < self.min_spikes: continue
+                q, x = Cl.refractory(r["st"][j[lab == b]], r["st"][j[lab == main]])
+                if x > 8 and q < 0.15: continue
+                out.append(j[lab == b])
+            return out
+        with ThreadPoolExecutor(12) as ex: res = list(ex.map(one, range(len(self.TT))))
+        new = [(k, s) for k, x in enumerate(res) if x for s in x]
+        if new:
+            K = len(self.TT); src = np.array([k for k, _ in new])
+            for i, (k, s) in enumerate(new): r["cl"][s] = K + i
+            self.pk = np.r_[self.pk, self.pk[src]]; self.depth = np.r_[self.depth, self.depth[src]]; self.TT = np.concatenate([self.TT, self.TT[src]]); self.refit(r)
+        return len(new)
+
+    def _common(self, k, j):
+        inv = np.full(self.rec.nc, -1); inv[self.chans[self.pk[k]]] = np.arange(self.chans.shape[1]); m = inv[self.chans[self.pk[j]]]; ok = np.flatnonzero(m >= 0); return m[ok], ok
+
+    def merge(self, r, max_d=8.0, thr=0.25, max_shift=5):
+        """Merge pairs that are unimodal along their template difference, at the best relative time shift."""
+        K = len(self.TT); g = GRID; o = np.argsort(r["cl"], kind="stable"); e = np.searchsorted(r["cl"][o], np.arange(K + 1)); gs = np.arange(len(g) // 2 - 16, len(g) // 2 + 17, 4)
+        W = self.W; nt = W.shape[1]; SH = {}  # SH[s] maps coefficients of a waveform to those of the waveform delayed by s samples
+        for q in range(-max_shift, max_shift + 1):
+            w = np.zeros_like(W); w[:, max(0, q):nt + min(0, q)] = W[:, max(0, -q):nt - max(0, q)]; SH[q] = (w @ W.T).astype("f4")
+        z = self.rec.geom[self.pk]; nr2 = (self.TT[:, gs] ** 2).sum((1, 2, 3)) / len(gs)
+        def dist(k):
+            out = []
+            for j in range(k + 1, K):
+                if abs(z[k, 1] - z[j, 1]) > 130 or not self.n[k] or not self.n[j]: continue
+                a, b = self._common(k, j); Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; H = np.einsum("glp,glq->pq", Tj, Tk) / len(gs); mx = max(max_d, 0.3 * np.sqrt(min(nr2[k], nr2[j])))
+                D = {q: nr2[k] + nr2[j] - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get)
+                if D[q] < mx ** 2: out.append((np.sqrt(max(D[q], 0)), k, j, q))
+            return out
+        def test(p):
+            D, k, j, q = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 4000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
+            for s, c, M in ((sk, a, None), (sj, b, SH[q])):
+                s = s if f == 1 else rg.choice(s, max(min(30, len(s)), int(f * len(s))), False); gi = np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)
+                Tk, Tj = self.TT[k][gi][:, a], self.TT[j][gi][:, b] @ SH[q]; w = Tk - Tj; F = r["F"][s][:, c].astype("f4"); F = F if M is None else F @ M
+                pr.append(((F - (Tk + Tj) / 2) * w).sum((1, 2)) / np.sqrt((w ** 2).sum((1, 2)) + 1e-9))
+            v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q)); return D, k, j, q, v, rf, x
+        with ThreadPoolExecutor(12) as ex: T = list(ex.map(test, [p for x in ex.map(dist, range(K)) for p in x]))
+        self.pairs = T; used = np.zeros(K, bool); nm = 0
+        for D, k, j, q, v, rf, x in sorted(T, key=lambda t: (t[4] > 0, t[0])):
+            if used[k] or used[j]: continue
+            ref = x > 8 and rf < 0.25; flat = x > 15 and rf > 0.5
+            if (v < thr and not flat) or (ref and v < 0.75 and D < 6) or (ref and D < 0.25 * np.sqrt(min(nr2[k], nr2[j]))) or D < 1.5:
+                if self.n[k] < self.n[j]: k, j, q = j, k, -q
+                a, b = self._common(k, j); s = o[e[j]:e[j + 1]]; F = self.TT[k][np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)].astype("f2")
+                F[:, a] = r["F"][s][:, b].astype("f4") @ SH[q]; r["F"][s] = F; r["st"][s] -= q; r["cl"][s] = k; used[k] = used[j] = True; nm += 1
+        if nm:
+            i = np.argsort(r["st"], kind="stable")
+            for q in list(r): r[q] = r[q][i]
+            self.refit(r); self.keep(r, self.n > 0)
+        return nm
+
+    def prune(self, r, min_norm=4.5):
+        nr = np.sqrt((self.TT[len(GRID) // 2] ** 2).sum((1, 2))) if False else np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); k = (self.n >= self.min_spikes) & (nr > min_norm); d = int((~k).sum()); self.keep(r, k); return d
+
+    def discover(self, r, thr=5.0):
+        """Detect and cluster what the current templates leave unexplained; append the resulting units."""
+        rec = self.rec; det = Dt.Detector(rec, self.W, self.U, self.chans, thr); ch = self.chans[self.pk]; nt = self.W.shape[1]; st0 = r["st"] - Dt.PRE + rec.PAD
+        def prep(i):
+            x = rec.chunk(i).cpu().numpy().copy(); lo, hi = np.searchsorted(r["st"], [i * rec.STEP - rec.PAD - 100, (i + 1) * rec.STEP + rec.PAD + 100]); d = self.motion.at(np.full(len(self.depth), (i + .5) * rec.STEP), self.depth)
+            T = self.TT[np.arange(len(d)), np.clip(np.round(d - GRID[0]), 0, len(GRID) - 1).astype(int)]; subtract(x, st0[lo:hi] - i * rec.STEP, r["cl"][lo:hi], r["am"][lo:hi], np.einsum("klp,pt->ktl", T, self.W).astype("f4"), ch, nt); return x
+        out = []
+        with ThreadPoolExecutor(6) as ex:
+            q = []; todo = iter(range(rec.n_chunks)); i = 0
+            for _ in range(8):
+                n = next(todo, None)
+                if n is not None: q.append((n, ex.submit(prep, n)))
+            while q:
+                i, f = q.pop(0); n = next(todo, None)
+                if n is not None: q.append((n, ex.submit(prep, n)))
+                Y = torch.nn.functional.conv1d(torch.from_numpy(f.result()).to(rec.dev).T[:, None], det.wt); st, c, sc, F = det.detect(i, Y)
+                if len(st): pos, amp = Dt.locate(F, self.chans, c, rec.geom, rec.dev); out.append((st, c, pos, amp, F.astype("f2")))
+        self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*out)); S = [x for x in self.initial_clusters() if len(x) >= 20]
+        if not S: return 0
+        TT, pk, dep = self.templates_from_groups(S); self.TT = np.concatenate([self.TT, TT]); self.pk = np.r_[self.pk, pk]; self.depth = np.r_[self.depth, dep]; self.n = np.r_[self.n, [len(x) for x in S]]
+        return len(S)
+
+    def refine_motion(self, r, bin_s=None, sd=1.0, max_n=1500000):
+        """Maximum-likelihood displacement given the templates: each spike contributes a quadratic in displacement."""
+        m = self.motion; rec = self.rec; bs = int((bin_s or m.bin / rec.fs) * rec.fs); T = int(np.ceil(rec.n / bs)); nw = len(m.z); n = len(r["st"]); s = np.arange(n) if n <= max_n else np.sort(self.rng.choice(n, max_n, False))
+        off = np.arange(-6, 7, 2); d = self.motion.at(r["st"][s], self.depth[r["cl"][s]]); L = np.zeros((len(s), len(off)), "f4"); TTt = torch.tensor(self.TT, device=rec.dev)
+        for a in range(0, len(s), 20000):
+            j = s[a:a + 20000]; F = torch.tensor(r["F"][j].astype("f4"), device=rec.dev); c = torch.tensor(r["cl"][j], device=rec.dev).long()
+            for q, o in enumerate(off):
+                gi = torch.tensor(np.clip(np.round(d[a:a + 20000] + o - GRID[0]), 0, len(GRID) - 1).astype("i8"), device=rec.dev); t = TTt[c, gi]; L[a:a + 20000, q] = ((F * t).sum((1, 2)) - 0.5 * (t ** 2).sum((1, 2))).cpu().numpy()
+        L -= L.max(1, keepdims=True); p = np.exp(L); p /= p.sum(1, keepdims=True); mu = p @ off; v = p @ off ** 2 - mu ** 2 + 1.0; pv = 16.0  # moments under a flat prior on the offset grid
+        h = np.maximum(1 / v - 1 / pv, 0); g = mu / v; ok = h > 0; g = g / np.maximum(h, 1e-6) * ok; g = np.clip(g, -8, 8); h = np.minimum(h, 0.5) * ok * 0.5; tgt = d + g
+        b = r["st"][s] // bs; x = np.clip(np.interp(self.depth[r["cl"][s]], m.z, np.arange(nw)), 0, nw - 1); j0 = np.minimum(x.astype(int), max(nw - 2, 0)); f = x - j0; N = T * nw
+        from scipy.sparse import coo_matrix, diags, kron, eye
+        from scipy.sparse.linalg import spsolve
+        i0 = b * nw + j0; i1 = np.minimum(i0 + 1, N - 1); w0, w1 = 1 - f, f
+        A = coo_matrix((np.r_[h * w0 * w0, h * w1 * w1, h * w0 * w1, h * w0 * w1], (np.r_[i0, i1, i0, i1], np.r_[i0, i1, i1, i0])), (N, N)).tocsc(); rhs = np.bincount(i0, h * w0 * tgt, N) + np.bincount(i1, h * w1 * tgt, N)
+        lap = lambda k: diags([np.r_[1, 2 * np.ones(k - 2), 1], -np.ones(k - 1), -np.ones(k - 1)], [0, 1, -1]) if k > 1 else eye(1) * 0
+        A = A + kron(lap(T), eye(nw)) / sd ** 2 + kron(eye(T), lap(nw)) / 3.0 ** 2 + eye(N) * 1e-6
+        new = spsolve(A.tocsc(), rhs).reshape(T, nw); new -= np.median(new - np.repeat(m.disp, max(1, round(m.bin / bs)), 0)[:T]) if T != len(m.disp) else np.median(new - m.disp)
+        ch = np.sqrt(np.mean((new - (m.disp if T == len(m.disp) else np.repeat(m.disp, round(m.bin / bs), 0)[:T])) ** 2)); self.motion = Mo.Motion(new, m.z, bs); return round(float(ch), 2)
+
+    def run(self, out=None, iters=5, cache=None, evaluate=None):
+        self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
+        S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.log("templates")
+        for it in range(iters):
+            r = self.match(); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "resid", round(float(np.median(r["R"])) / self.TT[0, 0].size, 3)); self.refit(r)
+            if evaluate: evaluate(r["st"], r["cl"])
+            if it == iters - 1: break
+            d = self.prune(r); s = self.split(r); m = [self.merge(r)]
+            while m[-1] and len(m) < 6: m.append(self.merge(r))
+            d += self.prune(r); mv = self.refine_motion(r) if it >= 1 else 0; nd = self.discover(r) if it in (0, 1, 2) and it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
+        self.r = r
+        if out:
+            os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o])
+            json.dump(dict(seconds=time.time() - self.t0), open(out + "/time.json", "w"))
+        return r

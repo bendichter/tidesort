@@ -1,0 +1,77 @@
+"""Universal-template detection and temporal basis estimation on whitened chunks."""
+import numpy as np
+import torch
+import torch.nn.functional as Fn
+
+NT, PRE = 61, 25
+
+
+def _localmax(x, dt, nbmask):
+    """x (C,T): True where x is the max within +-dt samples and neighboring channels."""
+    m = Fn.max_pool1d(x[None], 2 * dt + 1, 1, dt)[0]
+    n = torch.stack([m[j].amax(0) for j in nbmask])
+    return x >= n
+
+
+def learn_basis(rec, P=8, J=8, n_chunks=12, thr=5.5, seed=0):
+    """Temporal PCs (P,NT), and J unit-norm prototype shapes expressed in that basis (J,P)."""
+    d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = [torch.tensor(np.flatnonzero(r < 60), device=rec.dev) for r in d]
+    sn = []
+    for i in np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int)):
+        x = rec.chunk(i).T.contiguous(); a = (-x)
+        pk = _localmax(a, 20, nb) & (a > thr); pk[:, :200] = False; pk[:, -200:] = False
+        c, t = torch.nonzero(pk, as_tuple=True); s = x[c[:, None], t[:, None] - PRE + torch.arange(NT, device=rec.dev)]
+        sn.append(s.cpu().numpy())
+    sn = np.concatenate(sn); rng = np.random.default_rng(seed); sn = sn[rng.permutation(len(sn))[:60000]]
+    nr = np.linalg.norm(sn, axis=1); sn = sn[nr < np.percentile(nr, 99)]
+    w, v = np.linalg.eigh(sn.T @ sn); W = v[:, ::-1][:, :P].T.astype("f4").copy()
+    from sklearn.cluster import KMeans
+    f = sn @ W.T; f /= np.linalg.norm(f, axis=1, keepdims=True); km = KMeans(J, n_init=2, random_state=seed).fit(f)
+    U = km.cluster_centers_; U /= np.linalg.norm(U, axis=1, keepdims=True)
+    return W, U.astype("f4")
+
+
+class Detector:
+    def __init__(self, rec, W, U, chans, thr=6.0, sizes=(8, 16, 28, 45), radius=75, dt=12):
+        self.rec, self.W, self.U, self.thr, self.dt, self.chans = rec, W, U, thr, dt, chans
+        g = rec.geom; d = np.linalg.norm(g[:, None] - g[None], axis=-1); dev = rec.dev
+        S = np.stack([np.exp(-d ** 2 / (2 * s ** 2)) for s in sizes]); S[S < 0.02] = 0; S /= np.linalg.norm(S, axis=2, keepdims=True)
+        self.S = torch.tensor(S, dtype=torch.float32, device=dev)
+        self.nb = [torch.tensor(np.flatnonzero(r < radius), device=dev) for r in d]
+        self.wt = torch.tensor(W[:, None], device=dev); self.Ut = torch.tensor(U, device=dev); self.ct = torch.tensor(chans, device=dev).long()
+
+    def detect(self, i, Y=None):
+        """Returns times (recording samples, at trough), channel, score, features (n, L, P) for chunk i."""
+        rec = self.rec
+        if Y is None: Y = Fn.conv1d(rec.chunk(i).T[:, None], self.wt)
+        best = torch.zeros((rec.nc, Y.shape[-1]), device=rec.dev)
+        for u in self.Ut:
+            z = torch.einsum("p,cpt->ct", u, Y)
+            for s in self.S: best = torch.maximum(best, s @ z)
+        pk = _localmax(best, self.dt, self.nb) & (best > self.thr); pk[:, :rec.PAD - PRE] = False; pk[:, rec.PAD - PRE + rec.STEP:] = False
+        c, t = torch.nonzero(pk, as_tuple=True); F = Y[self.ct[c], :, t[:, None]]
+        o = torch.argsort(t); st = t[o].cpu().numpy() + i * rec.STEP - rec.PAD + PRE; k = (st >= 0) & (st < rec.n)
+        return st[k], c[o].cpu().numpy()[k], best[c[o], t[o]].cpu().numpy()[k], F[o].cpu().numpy()[k]
+
+
+def locate(F, chans, ch, geom, device, sig=(12., 18., 26., 38.), step=2.0, reach=36.0, radius=90.0, batch=65536):
+    """Position and size by matching the spatial amplitude profile with Gaussian profiles centred on a fine grid.
+    Unlike a centre of mass this is not pulled toward the recording sites. Returns (n,2) positions, amplitude."""
+    dy = np.arange(-reach, reach + .1, step); xs = np.linspace(geom[:, 0].min() - 8, geom[:, 0].max() + 8, 7); n = len(F)
+    pos = np.zeros((n, 2), "f4"); amp = np.zeros(n, "f4"); tt = lambda a: torch.tensor(np.asarray(a, "f4"), device=device)
+    g = tt(geom)[torch.tensor(chans, device=device).long()]; Dy, Xs, Sg = tt(dy), tt(xs), tt(sig)
+    for a in range(0, n, batch):
+        f = tt(F[a:a + batch]); c = torch.tensor(ch[a:a + batch], device=device).long(); p = g[c]; y0 = p[:, 0, 1]
+        near = (p - p[:, :1]).norm(dim=2) < radius
+        u = f[torch.arange(len(f), device=device), f.pow(2).sum(2).argmax(1)]; u = u / u.norm(dim=1, keepdim=True)
+        for _ in range(3): v = torch.einsum("nlp,np->nl", f * near[..., None], u); u = torch.einsum("nlp,nl->np", f * near[..., None], v); u = u / u.norm(dim=1, keepdim=True)
+        v = torch.einsum("nlp,np->nl", f, u) * near
+        ry = (p[..., 1] - y0[:, None])[:, :, None] - Dy; rx = p[..., 0][:, :, None] - Xs; best = None
+        for s in Sg:
+            ey, ex = torch.exp(-ry ** 2 / (2 * s * s)), torch.exp(-rx ** 2 / (2 * s * s)) * near[..., None]
+            num = torch.einsum("nl,nly,nlx->nxy", v, ey, ex); den = torch.einsum("nly,nlx->nxy", ey ** 2, ex ** 2).clamp(min=1e-6); q = num.clamp(min=0) ** 2 / den
+            m, k = q.flatten(1).max(1); ky = (k % len(dy)).clamp(1, len(dy) - 2); kx = k // len(dy); r = torch.arange(len(f), device=device)
+            l, h = q[r, kx, ky - 1], q[r, kx, ky + 1]; off = (0.5 * (l - h) / (l - 2 * q[r, kx, ky] + h).clamp(max=-1e-6)).clamp(-1, 1)
+            o = torch.stack([Xs[kx], y0 + Dy[ky] + off * step, m], 1); best = o if best is None else torch.where(o[:, 2:] > best[:, 2:], o, best)
+        b = best.cpu().numpy(); pos[a:a + batch] = b[:, :2]; amp[a:a + batch] = np.sqrt(b[:, 2])
+    return pos, amp
