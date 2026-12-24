@@ -191,8 +191,8 @@ class Sorter:
             j = o[e[k]:e[k + 1]]; x = q[j]
             if len(x) < 200: continue
             b = np.arange(t0, x.max() + 2 * step, step); h = np.convolve(np.histogram(x, b)[0], np.ones(3) / 3, "same"); c = (b[1:] + b[:-1]) / 2; m = c[h.argmax()]
-            if m < t0 + 1.5: continue  # mode at the threshold: the two sides cannot be compared
-            y = x[x > t0 + 1.5]; m = np.median(y[np.abs(y - m) < 2.0]); cut = t0
+            if m < t0 + 1.0: continue  # mode at the threshold: the two sides cannot be compared
+            w = (np.abs(c - m) <= 1.0) * h; m = (w * c).sum() / w.sum(); cut = t0
             for a in np.arange(t0, min(top, m - 1.0) - step, step):
                 if ((x >= a) & (x < a + 2 * step)).sum() > 2 * ((x > 2 * m - a - 2 * step) & (x <= 2 * m - a)).sum() + 3: cut = a + step
                 else: break
