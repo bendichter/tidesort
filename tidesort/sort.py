@@ -115,34 +115,46 @@ class Sorter:
     def _common(self, k, j):
         inv = np.full(self.rec.nc, -1); inv[self.chans[self.pk[k]]] = np.arange(self.chans.shape[1]); m = inv[self.chans[self.pk[j]]]; ok = np.flatnonzero(m >= 0); return m[ok], ok
 
+    def _time_overlap(self, a, b, nb=24):
+        """Overlap of the activity of two units over the recording (0: never active together, 1: same profile)."""
+        e = np.linspace(0, self.rec.n, nb + 1); p, q = np.histogram(a, e)[0] + 0.0, np.histogram(b, e)[0] + 0.0; p /= np.sort(p)[-4:].mean() + 1e-9; q /= np.sort(q)[-4:].mean() + 1e-9
+        return float(np.minimum(p, q).sum() / max(1e-9, min(p.sum(), q.sum())))
+
     def merge(self, r, max_d=8.0, thr=0.25, max_shift=5):
         """Merge pairs that are unimodal along their template difference, at the best relative time shift."""
         K = len(self.TT); g = GRID; o = np.argsort(r["cl"], kind="stable"); e = np.searchsorted(r["cl"][o], np.arange(K + 1)); gs = np.arange(len(g) // 2 - 16, len(g) // 2 + 17, 4)
         W = self.W; nt = W.shape[1]; SH = {}  # SH[s] maps coefficients of a waveform to those of the waveform delayed by s samples
         for q in range(-max_shift, max_shift + 1):
             w = np.zeros_like(W); w[:, max(0, q):nt + min(0, q)] = W[:, max(0, -q):nt - max(0, q)]; SH[q] = (w @ W.T).astype("f4")
-        z = self.rec.geom[self.pk]; nr2 = (self.TT[:, gs] ** 2).sum((1, 2, 3)) / len(gs)
+        z = self.rec.geom[self.pk]; nrg = np.sqrt((self.TT[:, gs] ** 2).sum((2, 3))) + 1e-6; nr2 = (nrg ** 2).mean(1)
         def dist(k):
             out = []
             for j in range(k + 1, K):
                 if abs(z[k, 1] - z[j, 1]) > 130 or not self.n[k] or not self.n[j]: continue
-                a, b = self._common(k, j); Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; H = np.einsum("glp,glq->pq", Tj, Tk) / len(gs); mx = max(max_d, 0.3 * np.sqrt(min(nr2[k], nr2[j])))
-                D = {q: nr2[k] + nr2[j] - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get)
-                if D[q] < mx ** 2: out.append((np.sqrt(max(D[q], 0)), k, j, q))
+                a, b = self._common(k, j); Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; Hg = np.einsum("glp,glq->gpq", Tj, Tk); H = Hg.mean(0); mx = max(max_d, 0.3 * np.sqrt(min(nr2[k], nr2[j])))
+                D = {q: nr2[k] + nr2[j] - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get); close = D[q] < mx ** 2
+                co = {u: ((Hg * SH[u]).sum((1, 2)) / nrg[k] / nrg[j]).max() for u in SH}; qc = max(co, key=co.get)  # shape similarity where the pair agrees best (insensitive to shrinkage of extrapolated templates)
+                if close or co[qc] > 0.8: q = q if close else qc; out.append((np.sqrt(max(D[q], 0)), k, j, q, co[qc], close))
             return out
         def test(p):
-            D, k, j, q = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 4000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
+            D, k, j, q, co, close = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 4000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
             for s, c, M in ((sk, a, None), (sj, b, SH[q])):
                 s = s if f == 1 else rg.choice(s, max(min(30, len(s)), int(f * len(s))), False); gi = np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)
                 Tk, Tj = self.TT[k][gi][:, a], self.TT[j][gi][:, b] @ SH[q]; w = Tk - Tj; F = r["F"][s][:, c].astype("f4"); F = F if M is None else F @ M
                 pr.append(((F - (Tk + Tj) / 2) * w).sum((1, 2)) / np.sqrt((w ** 2).sum((1, 2)) + 1e-9))
-            v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q)); return D, k, j, q, v, rf, x
+            v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q)); return D, k, j, q, v, rf, x, co, np.sqrt(min(nr2[k], nr2[j])), close, self._time_overlap(r['st'][sk], r['st'][sj])
         with ThreadPoolExecutor(12) as ex: T = list(ex.map(test, [p for x in ex.map(dist, range(K)) for p in x]))
         self.pairs = T; used = np.zeros(K, bool); nm = 0
-        for D, k, j, q, v, rf, x in sorted(T, key=lambda t: (t[4] > 0, t[0])):
+        part = {}  # best partner among pairs that are active at different times
+        for t in T:
+            if t[10] < 0.35:
+                for u in t[1:3]: part[u] = min(part.get(u, (np.inf,)), (-t[7], t[1], t[2]))
+        for D, k, j, q, v, rf, x, co, nm_, close, tov in sorted(T, key=lambda t: (not t[9], t[4] > 0, t[0])):
             if used[k] or used[j]: continue
             ref = x > 8 and rf < 0.25; flat = x > 15 and rf > 0.5
-            if (v < thr and not flat) or (ref and v < 0.75 and D < 6) or (ref and D < 0.25 * np.sqrt(min(nr2[k], nr2[j]))) or D < 1.5:
+            same = x > 20 and rf < 0.1 and co > 0.8  # shared refractoriness beyond doubt
+            stitch = tov < 0.35 and co > 0.85 and not flat and part[k][1:] == (k, j) and part[j][1:] == (k, j)  # one unit seen before and after a displacement
+            if (close and v < thr and not flat) or (ref and close and (v < 0.75 and D < 6 or D < 0.25 * nm_)) or same or stitch or D < 1.5:
                 if self.n[k] < self.n[j]: k, j, q = j, k, -q
                 a, b = self._common(k, j); s = o[e[j]:e[j + 1]]; F = self.TT[k][np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)].astype("f2")
                 F[:, a] = r["F"][s][:, b].astype("f4") @ SH[q]; r["F"][s] = F; r["st"][s] -= q; r["cl"][s] = k; used[k] = used[j] = True; nm += 1

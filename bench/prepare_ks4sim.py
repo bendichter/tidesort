@@ -14,6 +14,9 @@ if not (os.path.exists(b) and os.path.getsize(b) == size and os.path.exists(d + 
         assert len(a) == bounds[i + 1] - bounds[i]; out[bounds[i]:bounds[i + 1]] = a
     with ThreadPoolExecutor(8) as ex: list(ex.map(one, range(len(bounds) - 1)))
     out.flush(); open(d + "/unpacked.ok", "w").close()
+if not os.path.exists(d + "/sha1.ok"):  # the archive records the hash of the original binary
+    import hashlib; a = hashlib.sha1(); f = open(b, "rb"); [a.update(x) for x in iter(lambda: f.read(1 << 25), b"")]; assert a.hexdigest() == h["sha1_uncompressed"], "decompressed data does not match its recorded sha1"
+    open(d + "/sha1.ok", "w").close(); print("sha1 verified")
 i = np.arange(384)  # Neuropixels 1 staggered layout (mirror image of the .meta convention, so equivalent); aligned columns for the NP2-like file
 geom = np.c_[np.where(i % 2 == 0, 43.0, 11.0) if "NP2" in os.path.abspath(d) else np.array([43.0, 11.0, 59.0, 27.0])[i % 4], (i // 2) * 20.0]
 z = np.load(d + "/sim.imec0.ap_params.npz"); st, cl = z["st"].astype("i8"), z["cl"].astype("i8"); k = cl < ng

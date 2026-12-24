@@ -182,7 +182,7 @@ class Matcher:
             k = (st >= rec.PAD) & (st < rec.PAD + rec.STEP); t = st + i * rec.STEP - rec.PAD + off; k &= (t >= 0) & (t < rec.n)
             if features: r["F"] = r["F"][k].astype("f2"); r["R"] = r["R"][k]
             return dict(st=t[k], cl=cl[k], am=am[k], gn=gn[k], **r)
-        res, q = [], []
+        res, q = [], []; per = rec.NFFT * 4 * (K + (C * self.P if features else 0)); inflight = max(3, min(self.workers + 2, int(6e9 / per)))  # bound memory held by queued chunks
         with ThreadPoolExecutor(self.workers) as ex:
             for i in chunks:
                 X = rec.chunk(i); g, seg, sl = self.states(i); TA = self.TT[np.arange(K)[None], g]; Y = torch.nn.functional.conv1d(X.T[:, None], self.wt); T = Y.shape[-1]; Yf = Y.reshape(-1, T); Gs = []; B = None  # Y (C,P,T)
@@ -193,7 +193,7 @@ class Matcher:
                         for s in np.flatnonzero(seg == u):
                             if s * sl < T: B[:, s * sl:(s + 1) * sl] = D @ Yf[:, s * sl:(s + 1) * sl]
                 Bn = B.cpu().numpy(); Yn = Y.transpose(0, 1).contiguous().cpu().numpy() if features else None
-                while len(q) >= self.workers + 2: res.append(q.pop(0).result())
+                while len(q) >= inflight: res.append(q.pop(0).result())
                 q.append(ex.submit(work, i, Bn, Yn, TA, np.stack(Gs), seg, sl))
             res += [f.result() for f in q]
         return {k: np.concatenate([r[k] for r in res]) for k in res[0]}
