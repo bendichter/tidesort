@@ -134,10 +134,9 @@ class Matcher:
         P, nt = W.shape; self.P, self.nt = P, nt; K = len(TT); C = rec.nc
         self.WW = np.stack([[np.correlate(W[q], W[p], "full") for q in range(P)] for p in range(P)]).astype("f4")  # sum_s W_p(s) W_q(s+tau)
         self.inv = np.full((K, C), -1, "i4"); self.inv[np.arange(K)[:, None], chans] = np.arange(chans.shape[1])
-        nrg = (self.TT ** 2).sum(3).max(1)
+        nrg = (self.TT ** 2).sum(3).max(1); self.TT = self.TT * (nrg > 0.05)[:, None, :, None]  # drop negligible channels, so the pair list below is exact
         use = np.zeros((K, C), "f4"); use[np.arange(K)[:, None], chans] = nrg > 0.05
-        pk = chans[np.arange(K), nrg.argmax(1)]; z = rec.geom[pk, 1]
-        ov = ((use @ use.T) > 0) & (np.abs(z[:, None] - z[None]) < 250); ov |= np.eye(K, dtype=bool)
+        ov = (use @ use.T) > 0; ov |= np.eye(K, dtype=bool)  # every interacting pair: leaving any out lets the pursuit diverge
         self.ptr = np.r_[0, np.cumsum(ov.sum(1))].astype("i8"); self.idx = np.nonzero(ov)[1].astype("i4"); self.src = np.nonzero(ov)[0].astype("i4")
         dev = rec.dev; self.wt = torch.tensor(W[:, None], dtype=torch.float32, device=dev)
         self.tj, self.tk = torch.tensor(self.idx, device=dev).long(), torch.tensor(self.src, device=dev).long()

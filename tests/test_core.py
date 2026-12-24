@@ -95,3 +95,20 @@ def test_pursuit_resolves_overlaps():
 
 def test_pursuit_near_coincident_overlap():
     got, true, am = _pursue_pair(7); assert got == true and np.allclose(am, 1, atol=.1)
+
+
+def test_matching_is_stable_when_units_span_the_probe(tmp_path):
+    """Units wider than the probe interact with every other unit; residual energy must fall and amplitudes stay near 1."""
+    from tidesort.match import Matcher
+    rng = np.random.default_rng(0); g = np1_geometry(64) * [1, 2]; n = 65536 * 2; x = rng.normal(0, 20, (n, 64)); (x.astype("i2")).tofile(tmp_path / "x.bin"); rec = Recording(tmp_path / "x.bin", g, device=torch.device("cpu"))
+    P = 4; q, _ = np.linalg.qr(rng.normal(size=(61, P)) * np.hanning(61)[:, None]); W = q.T.astype("f4"); K = 30; ch = Tp.neighbors(g); pk = rng.choice(64, K); c = g[pk, 1]
+    TT = np.zeros((K, 1, 32, P), "f4")
+    for k in range(K): TT[k, 0] = 25 * np.exp(-np.abs(g[ch[pk[k]], 1] - c[k]) / 150)[:, None] * rng.normal(size=P)
+    grid = np.array([0., 1.]); m = Matcher(rec, W, np.repeat(TT, 2, 1), ch[pk], grid, lambda i, z, f: np.zeros(len(z)), c); X = rec.chunk
+    t = np.sort(rng.choice(np.arange(3000, 60000, 25), 1500, False)); u = rng.integers(0, K, len(t)); V = np.einsum("klp,pt->ktl", TT[:, 0], W)
+
+    def chunk(i, raw=None):
+        y = X(i, raw).numpy().copy()
+        for a, k in zip(t, u): y[a:a + 61, ch[pk[k]]] += V[k]
+        return torch.from_numpy(y)
+    rec.chunk = chunk; r = m.run([0]); assert np.isfinite(r["am"]).all() and r["am"].max() < 2 and len(r["st"]) < 1.2 * len(t)
