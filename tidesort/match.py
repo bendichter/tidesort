@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch
 from numba import njit
+from .detect import prefetch
 
 BL = 32  # time-block length used to index maxima
 
@@ -184,8 +185,8 @@ class Matcher:
             return dict(st=t[k], cl=cl[k], am=am[k], gn=gn[k], **r)
         res, q = [], []; per = rec.NFFT * 4 * (K + (C * self.P if features else 0)); inflight = max(3, min(self.workers + 2, int(6e9 / per)))  # bound memory held by queued chunks
         with ThreadPoolExecutor(self.workers) as ex:
-            for i in chunks:
-                X = rec.chunk(i); g, seg, sl = self.states(i); TA = self.TT[np.arange(K)[None], g]; Y = torch.nn.functional.conv1d(X.T[:, None], self.wt); T = Y.shape[-1]; Yf = Y.reshape(-1, T); Gs = []; B = None  # Y (C,P,T)
+            for i, raw in prefetch(rec.read, chunks):
+                X = rec.chunk(i, raw); g, seg, sl = self.states(i); TA = self.TT[np.arange(K)[None], g]; Y = torch.nn.functional.conv1d(X.T[:, None], self.wt); T = Y.shape[-1]; Yf = Y.reshape(-1, T); Gs = []; B = None  # Y (C,P,T)
                 for u in range(len(g)):
                     D = torch.zeros((K, C, self.P), device=rec.dev); D[torch.arange(K, device=rec.dev)[:, None], self.cht] = torch.tensor(TA[u], device=rec.dev); Gs.append(self._gram(g[u].tobytes(), D)); D = D.reshape(K, -1)
                     if u == 0: B = D @ Yf

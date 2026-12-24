@@ -30,8 +30,8 @@ class Sorter:
         if cache and os.path.exists(cache + ".npz"):
             z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
         self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
-        for i in range(self.rec.n_chunks):
-            st, ch, sc, F = det.detect(i); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, F.astype("f2")))
+        for i, x in Dt.prefetch(self.rec.read, range(self.rec.n_chunks)):
+            st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, F.astype("f2")))
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st))
         if cache: np.savez(cache + ".npz", W=self.W, U=self.U, st=self.st, ch=self.ch, pos=self.pos, amp=self.amp); np.save(cache + "_F.npy", self.F)
 

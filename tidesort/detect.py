@@ -49,13 +49,29 @@ class Detector:
         """Returns times (recording samples, at trough), channel, score, features (n, L, P) for chunk i."""
         rec = self.rec
         if Y is None: Y = Fn.conv1d(rec.chunk(i).T[:, None], self.wt)
-        Z = (self.Ut @ Y).transpose(0, 1).contiguous(); best = torch.zeros((rec.nc, Y.shape[-1]), device=rec.dev)  # (J,C,T)
+        Z = (self.Ut @ Y).transpose(0, 1).contiguous(); H = Z[..., ::2].contiguous(); best = torch.zeros((rec.nc, H.shape[-1]), device=rec.dev)  # (J,C,T); search every other sample
         for s in self.S:
-            for z in Z: best = torch.maximum(best, s @ z)
-        pk = _localmax(best, self.dt, self.nb) & (best > self.thr); pk[:, :rec.PAD - PRE] = False; pk[:, rec.PAD - PRE + rec.STEP:] = False
-        c, t = torch.nonzero(pk, as_tuple=True); F = Y[self.ct[c], :, t[:, None]]
+            for z in H: best = torch.maximum(best, s @ z)
+        pk = _localmax(best, self.dt // 2, self.nb) & (best > self.thr * 0.95); c, t = torch.nonzero(pk, as_tuple=True); t = t * 2
+        k = (t > 1) & (t < Z.shape[-1] - 2); c, t = c[k], t[k]; sc = torch.zeros((len(c), 3), device=rec.dev)  # refine candidates at full rate
+        for q in range(0, len(c), 4096):
+            z = Z[:, :, (t[q:q + 4096, None] + torch.arange(-1, 2, device=rec.dev)).ravel()].reshape(len(Z), rec.nc, -1, 3)
+            for s in self.S: sc[q:q + 4096] = torch.maximum(sc[q:q + 4096], torch.einsum("nc,jcno->jno", s[c[q:q + 4096]], z).amax(0))
+        v, o = sc.max(1); t = t + o - 1; k = (v > self.thr) & (t >= rec.PAD - PRE) & (t < rec.PAD - PRE + rec.STEP); c, t, v = c[k], t[k], v[k]
+        F = Y[self.ct[c], :, t[:, None]]
         o = torch.argsort(t); st = t[o].cpu().numpy() + i * rec.STEP - rec.PAD + PRE; k = (st >= 0) & (st < rec.n)
-        return st[k], c[o].cpu().numpy()[k], best[c[o], t[o]].cpu().numpy()[k], F[o].cpu().numpy()[k]
+        return st[k], c[o].cpu().numpy()[k], v[o].cpu().numpy()[k], F[o].cpu().numpy()[k]
+
+
+def prefetch(f, items, ahead=3, workers=3):
+    """Yield (item, f(item)) in order, computing a few items ahead in threads."""
+    from concurrent.futures import ThreadPoolExecutor
+    it = iter(items); q = []
+    with ThreadPoolExecutor(workers) as ex:
+        for i in it:
+            q.append((i, ex.submit(f, i)))
+            if len(q) > ahead: j, r = q.pop(0); yield j, r.result()
+        for j, r in q: yield j, r.result()
 
 
 def locate(F, chans, ch, geom, device, sig=(12., 18., 26., 38.), step=2.0, reach=36.0, radius=90.0, batch=65536):

@@ -32,9 +32,9 @@ class Recording:
         if len(x) < self.NFFT: x = np.pad(x, ((max(0, -a), max(0, b - self.n)), (0, 0)), "edge")
         return x
 
-    def chunk(self, i):
+    def chunk(self, i, x=None):
         """(NFFT, C) whitened tensor; sample s corresponds to recording time i*STEP - PAD + s."""
-        x = torch.from_numpy(self.read(i)).to(self.dev)
+        x = torch.from_numpy(self.read(i) if x is None else x).to(self.dev)
         x = x - x.mean(0, keepdim=True)
         if self.cmr: x = x - x.median(1, keepdim=True).values
         x = torch.fft.irfft(torch.fft.rfft(x, dim=0) * self.H, n=self.NFFT, dim=0)
