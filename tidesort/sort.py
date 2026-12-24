@@ -183,10 +183,27 @@ class Sorter:
             return False
         with ThreadPoolExecutor(12) as ex: return np.array(list(ex.map(one, range(K))), bool)
 
+    def trim(self, r, step=0.25, top=7.5):
+        """Drop near-threshold spikes that are more likely noise than signal. The scores of one unit are symmetric about their
+        mode, so the high side predicts how many true spikes the low side holds; a cut is made where the excess outnumbers them."""
+        q = np.sqrt(np.maximum(r["gn"], 0)); o = np.argsort(r["cl"], kind="stable"); e = np.searchsorted(r["cl"][o], np.arange(len(self.TT) + 1)); keep = np.ones(len(q), bool); t0 = np.sqrt(self.thr)
+        for k in range(len(self.TT)):
+            j = o[e[k]:e[k + 1]]; x = q[j]
+            if len(x) < 200: continue
+            b = np.arange(t0, x.max() + 2 * step, step); h = np.convolve(np.histogram(x, b)[0], np.ones(3) / 3, "same"); c = (b[1:] + b[:-1]) / 2; m = c[h.argmax()]
+            if m < t0 + 1.5: continue  # mode at the threshold: the two sides cannot be compared
+            y = x[x > t0 + 1.5]; m = np.median(y[np.abs(y - m) < 2.0]); cut = t0
+            for a in np.arange(t0, min(top, m - 1.0) - step, step):
+                if ((x >= a) & (x < a + 2 * step)).sum() > 2 * ((x > 2 * m - a - 2 * step) & (x <= 2 * m - a)).sum() + 3: cut = a + step
+                else: break
+            keep[j] = x >= cut
+        for z in list(r): r[z] = r[z][keep]
+        return int((~keep).sum())
+
     def prune(self, r, min_norm=4.5):
         nr = np.sqrt((self.TT[:, len(GRID) // 2] ** 2).sum((1, 2))); k = (self.n >= self.min_spikes) & (nr > min_norm); d = int((~k).sum()); self.keep(r, k); return d
 
-    def discover(self, r, thr=5.0):
+    def discover(self, r, thr=5.0, chunks=None):
         """Detect and cluster what the current templates leave unexplained; append the resulting units."""
         rec = self.rec; det = Dt.Detector(rec, self.W, self.U, self.chans, thr); ch = self.chans[self.pk]; nt = self.W.shape[1]; st0 = r["st"] - Dt.PRE + rec.PAD
         def prep(i):
@@ -198,7 +215,7 @@ class Sorter:
             return x
         out = []
         with ThreadPoolExecutor(6) as ex:
-            q = []; todo = iter(range(rec.n_chunks)); i = 0
+            q = []; todo = iter(range(rec.n_chunks) if chunks is None else chunks); i = 0
             for _ in range(8):
                 n = next(todo, None)
                 if n is not None: q.append((n, ex.submit(prep, n)))
@@ -234,18 +251,20 @@ class Sorter:
 
     motion_kw = dict(bin_s=0.2, sd=0.5)
 
-    def run(self, out=None, iters=5, cache=None, evaluate=None):
+    def run(self, out=None, iters=8, cache=None, evaluate=None):
+        """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
+        skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
         S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.log("templates")
         for it in range(iters):
-            r = self.match(); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "resid", round(float(np.median(r["R"])) / self.TT[0, 0].size, 3)); self.refit(r)
+            sub = some if it < iters - 2 else None; r = self.match(chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "resid", round(float(np.median(r["R"])) / self.TT[0, 0].size, 3)); self.refit(r)
             if evaluate: evaluate(r["st"], r["cl"])
-            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); self.log("  final prune", d, "echoes", int(x.sum())); break  # echo templates stay in the model until here: they absorb the tails
+            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); self.log("  final prune", d, "echoes", int(x.sum()), "trimmed spikes", n); break  # echo templates stay in the model until here: they absorb the tails
             d = self.prune(r); s = self.split(r); m = [self.merge(r)]
             while m[-1] and len(m) < 6: m.append(self.merge(r))
-            d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r) if it in (0, 1, 2) and it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
+            d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
         self.r = r
         if out:
-            os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o])
+            os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o]); np.save(out + "/scores.npy", np.sqrt(np.maximum(r["gn"][o], 0)).astype("f4"))
             json.dump(dict(seconds=time.time() - self.t0), open(out + "/time.json", "w"))
         return r

@@ -18,22 +18,23 @@ def _nbidx(d, r, device):
     nb = [np.flatnonzero(x < r) for x in d]; m = max(map(len, nb)); return torch.tensor(np.stack([np.r_[x, np.full(m - len(x), i)] for i, x in enumerate(nb)]), device=device)
 
 
-def learn_basis(rec, P=8, J=8, n_chunks=12, thr=5.5, seed=0):
-    """Temporal PCs (P,NT), and J unit-norm prototype shapes expressed in that basis (J,P)."""
+def learn_basis(rec, P=8, J=8, Jp=4, n_chunks=12, thr=5.5, seed=0):
+    """Temporal PCs (P,NT), and unit-norm prototype shapes expressed in that basis: J negative-going and up to Jp positive-going ones."""
     d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = _nbidx(d, 60, rec.dev)
-    sn = []
+    sn, sp = [], []
     for i in np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int)):
-        x = rec.chunk(i).T.contiguous(); a = (-x)
+        x = rec.chunk(i).T.contiguous(); a = x.abs()  # the largest deflection of either sign nearby defines the event
         pk = _localmax(a, 20, nb) & (a > thr); pk[:, :200] = False; pk[:, -200:] = False
         c, t = torch.nonzero(pk, as_tuple=True); s = x[c[:, None], t[:, None] - PRE + torch.arange(NT, device=rec.dev)]
-        sn.append(s.cpu().numpy())
-    sn = np.concatenate(sn); rng = np.random.default_rng(seed); sn = sn[rng.permutation(len(sn))[:60000]]
-    nr = np.linalg.norm(sn, axis=1); sn = sn[nr < np.percentile(nr, 99)]
-    w, v = np.linalg.eigh(sn.T @ sn); W = v[:, ::-1][:, :P].T.astype("f4").copy()
+        up = x[c, t] > 0; sn.append(s[~up].cpu().numpy()); sp.append(s[up].cpu().numpy())
     from sklearn.cluster import KMeans
-    f = sn @ W.T; f /= np.linalg.norm(f, axis=1, keepdims=True); km = KMeans(J, n_init=2, random_state=seed).fit(f)
-    U = km.cluster_centers_; U /= np.linalg.norm(U, axis=1, keepdims=True)
-    return W, U.astype("f4")
+    rng = np.random.default_rng(seed)
+    def sub(q): q = np.concatenate(q); q = q[rng.permutation(len(q))[:60000]]; nr = np.linalg.norm(q, axis=1); return q[nr < np.percentile(nr, 99)] if len(q) else q
+    sn, sp = sub(sn), sub(sp); C = sn.T @ sn + sp.T @ sp; w, v = np.linalg.eigh(C); W = v[:, ::-1][:, :P].T.astype("f4").copy(); U = []
+    for q, j in ((sn, J), (sp, Jp)):
+        if len(q) < 50 * j: continue
+        f = q @ W.T; f /= np.linalg.norm(f, axis=1, keepdims=True); u = KMeans(j, n_init=2, random_state=seed).fit(f).cluster_centers_; U.append(u / np.linalg.norm(u, axis=1, keepdims=True))
+    return W, np.concatenate(U).astype("f4")
 
 
 class Detector:

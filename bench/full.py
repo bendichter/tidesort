@@ -6,7 +6,7 @@ from tidesort.preprocess import Recording
 from tidesort.sort import Sorter
 from score import score, summary
 if __name__ == "__main__":
-    d = sys.argv[1]; it = int(sys.argv[2]) if len(sys.argv) > 2 else 5; out = d + "/" + (sys.argv[3] if len(sys.argv) > 3 else "tide"); z = np.load(d + "/gt.npz"); g = z["geom"]; t = time.time()
+    d = sys.argv[1]; it = int(sys.argv[2]) if len(sys.argv) > 2 else 8; out = d + "/" + (sys.argv[3] if len(sys.argv) > 3 else "tide"); z = np.load(d + "/gt.npz"); g = z["geom"]; t = time.time()
     rec = Recording(d + "/data.bin", g, n_file_channels=385 if len(g) == 384 else len(g))
     ev = (lambda a, b: print("     dev", json.dumps(summary(score(z["st"], z["cl"], a, b), a, b)), flush=True)) if os.environ.get("TIDE_DEV") else None  # development recordings only
     s = Sorter(rec); r = s.run(out, iters=it, cache=os.environ.get("TIDE_CACHE"), evaluate=ev)  # ground truth is used only below, after sorting has finished

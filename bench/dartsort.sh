@@ -1,6 +1,11 @@
 #!/bin/zsh
-# dartsort.sh <dir> <out name> <device> [time limit s]: run the DARTsort baseline on a prepared folder and score it
-V=/Users/bdichter/dev/tidesort-baselines/dartsort-venv; D=$1; export PATH=$PATH:/usr/sbin
-timeout ${4:-7200} env PYTORCH_ENABLE_MPS_FALLBACK=1 DYLD_LIBRARY_PATH=$V/lib/python3.12/site-packages/torch/lib NUMBA_THREADING_LAYER=omp KMP_DUPLICATE_LIB_OK=TRUE $V/bin/python bench/run_dartsort.py $D/data.bin $D/gt.npz $D/$2 $3 > $D/$2.log 2>&1 || echo "FAILED $?"
-tr '\r' '\n' < $D/$2.log | grep -vE "it/s|^ *$" | tail -12 | cut -c1-220
-.venv/bin/python bench/score_si.py $D/gt.npz $D/$2 2>&1 | tail -1
+# dartsort.sh <dir> <out name> [time limit s]: DARTsort baseline on a prepared folder.
+# Its denoiser network is trained on the Apple GPU (the run then stops by itself), everything else runs on its native CPU path.
+V=/Users/bdichter/dev/tidesort-baselines/dartsort-venv; D=$1; O=$D/$2; export PATH=$PATH:/usr/sbin
+run() { timeout ${3:-14400} env PYTORCH_ENABLE_MPS_FALLBACK=1 DYLD_LIBRARY_PATH=$V/lib/python3.12/site-packages/torch/lib NUMBA_THREADING_LAYER=omp KMP_DUPLICATE_LIB_OK=TRUE $V/bin/python bench/run_dartsort.py $D/data.bin $D/gt.npz $O $1 > $O.$2.log 2>&1; }
+S=$SECONDS
+DARTSORT_DENOISER_ONLY=1 run mps train 3600
+[ -f $O/subtraction_models/subtraction_denoising_pipeline.pt ] || { echo "FAILED denoiser training"; tail -3 $O.train.log; exit 1; }
+rm -f $O/subtraction_models/collisioncleaned_featurization_pipeline.pt
+run cpu sort $3 || { echo "FAILED sorting"; tr '\r' '\n' < $O.sort.log | grep -E "Error" | tail -3; exit 1; }
+echo "$2 total $((SECONDS - S)) s"; .venv/bin/python bench/score_si.py $D/gt.npz $O 2>&1 | tail -1
