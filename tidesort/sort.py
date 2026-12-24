@@ -1,5 +1,5 @@
 """The full sorter: detect -> motion -> initial clusters -> iterate (match, split, merge, discover)."""
-import json, os, time
+import json, os, pickle, time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch
@@ -19,7 +19,8 @@ def _window_job(X, z, core, nn, seed, res):
 
 
 class Sorter:
-    def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=25.0):
+    def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
+        self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
@@ -131,10 +132,14 @@ class Sorter:
         def dist(k):
             out = []
             for j in range(k + 1, K):
-                if abs(z[k, 1] - z[j, 1]) > 130 or not self.n[k] or not self.n[j]: continue
-                a, b = self._common(k, j); Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; Hg = np.einsum("glp,glq->gpq", Tj, Tk); w = np.sqrt(occ[k] * occ[j]); w = w / w.sum(); H = np.einsum("g,gpq->pq", w, Hg); nk, nj = (w * nrg[k] ** 2).sum(), (w * nrg[j] ** 2).sum(); nm = np.sqrt(min(nk, nj)); mx = max(max_d, 0.42 * nm)  # compare where both were observed
+                if abs(z[k, 1] - z[j, 1]) > 220 or not self.n[k] or not self.n[j]: continue
+                a, b = self._common(k, j)
+                if len(a) < 8: continue
+                Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; ek, ej = (Tk ** 2).sum((1, 2)), (Tj ** 2).sum((1, 2)); c0 = len(gs) // 2
+                if min(ek[c0] / nrg[k][c0] ** 2, ej[c0] / nrg[j][c0] ** 2) < 0.5: continue  # what they share is only a small part of one of them
+                ek, ej = ek + 1e-6, ej + 1e-6; Hg = np.einsum("glp,glq->gpq", Tj, Tk); w = np.sqrt(occ[k] * occ[j]); w = w / w.sum(); H = np.einsum("g,gpq->pq", w, Hg); nk, nj = (w * ek).sum(), (w * ej).sum(); nm = np.sqrt(min(nk, nj)); mx = max(max_d, 0.42 * nm)  # compare where both were observed
                 D = {q: nk + nj - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get); close = D[q] < mx ** 2
-                co = {u: ((Hg * SH[u]).sum((1, 2)) / nrg[k] / nrg[j]).max() for u in SH}; qc = max(co, key=co.get)  # shape similarity where the pair agrees best (insensitive to shrinkage of extrapolated templates)
+                co = {u: ((Hg * SH[u]).sum((1, 2)) / np.sqrt(ek * ej)).max() for u in SH}; qc = max(co, key=co.get)  # shape similarity where the pair agrees best (insensitive to shrinkage of extrapolated templates)
                 if close or co[qc] > 0.8: q = q if close else qc; out.append((np.sqrt(max(D[q], 0)), k, j, q, co[qc], close, nm))
             return out
         def test(p):
@@ -182,6 +187,15 @@ class Sorter:
                 if tot > frac * len(a): return True
             return False
         with ThreadPoolExecutor(12) as ex: return np.array(list(ex.map(one, range(K))), bool)
+
+    def weak(self, r):
+        """Units whose median spike score is below the floor."""
+        o = np.argsort(r["cl"], kind="stable"); s = np.sqrt(np.maximum(r["gn"][o], 0)); e = np.r_[0, np.cumsum(np.bincount(r["cl"], minlength=len(self.TT)))]
+        return np.array([b > a and np.median(s[a:b]) < self.floor for a, b in zip(e[:-1], e[1:])])
+
+    def align(self, r):
+        """Shift spike times so that each unit's largest deflection, on its peak channel, defines its spike time."""
+        T = self.TT[:, len(GRID) // 2]; pc = (T ** 2).sum(2).argmax(1); w = T[np.arange(len(T)), pc] @ self.W; sh = np.abs(w).argmax(1) - Dt.PRE; r["st"] = np.clip(r["st"] + sh[r["cl"]], 0, self.rec.n - 1); return sh
 
     def trim(self, r, step=0.25, top=7.5):
         """Drop near-threshold spikes that are more likely noise than signal. The scores of one unit are symmetric about their
@@ -251,20 +265,36 @@ class Sorter:
 
     motion_kw = dict(bin_s=0.2, sd=0.5)
 
-    def run(self, out=None, iters=8, cache=None, evaluate=None):
-        """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
-        skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
+    SKIP = ("rec", "_log", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
+
+    def save_state(self, path, it):
+        """Everything the next round needs, so that a stopped run can continue (the file is only ever read back by this program)."""
+        with open(path + ".tmp", "wb") as f: pickle.dump(dict(it=it, elapsed=time.time() - self.t0, state={k: v for k, v in self.__dict__.items() if k not in self.SKIP}), f)
+        os.replace(path + ".tmp", path)
+
+    def load_state(self, path):
+        with open(path, "rb") as f: d = pickle.load(f)
+        self.__dict__.update(d["state"]); self.t0 = time.time() - d["elapsed"]; self.F = None; self.log("continuing after round", d["it"]); return d["it"] + 1
+
+    def start(self, cache=None):
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
         S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.F = None; self.log("templates")
-        for it in range(iters):
+
+    def run(self, out=None, iters=8, cache=None, evaluate=None, checkpoint=None):
+        """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
+        skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
+        first = self.load_state(checkpoint) if checkpoint and os.path.exists(checkpoint) else 0
+        if not first: self.start(cache)
+        for it in range(first, iters):
             sub = some if it < iters - 2 else None; last = it == iters - 1; r = self.match(features=not last, chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "" if last else "resid %.3f" % (float(np.median(r["R"])) / self.TT[0, 0].size))
             if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
             else: self.refit(r)
             if evaluate: evaluate(r["st"], r["cl"])
-            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); self.log("  final prune", d, "echoes", int(x.sum()), "trimmed spikes", n); break  # echo templates stay in the model until here: they absorb the tails
+            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); self.log("  final prune", d, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
             d = self.prune(r); s = self.split(r); m = [self.merge(r)]
             while m[-1] and len(m) < 6: m.append(self.merge(r))
             d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
+            if checkpoint: self.save_state(checkpoint, it)
         self.r = r
         if out:
             os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o]); np.save(out + "/scores.npy", np.sqrt(np.maximum(r["gn"][o], 0)).astype("f4"))
