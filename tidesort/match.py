@@ -196,4 +196,9 @@ class Matcher:
                 while len(q) >= inflight: res.append(q.pop(0).result())
                 q.append(ex.submit(work, i, Bn, Yn, TA, np.stack(Gs), seg, sl))
             res += [f.result() for f in q]
-        return {k: np.concatenate([r[k] for r in res]) for k in res[0]}
+        out = {}
+        for k in list(res[0]):  # concatenate one field at a time, releasing the pieces as they are copied
+            n = sum(len(r[k]) for r in res); x = np.empty((n,) + res[0][k].shape[1:], res[0][k].dtype); a = 0
+            for r in res: y = r.pop(k); x[a:a + len(y)] = y; a += len(y)
+            out[k] = x
+        return out

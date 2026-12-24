@@ -86,7 +86,7 @@ class Sorter:
     def keep(self, r, k):
         """Keep units in mask k, renumbering spikes in r."""
         m = np.full(len(k), -1); m[k] = np.arange(k.sum()); s = m[r["cl"]] >= 0
-        for q in list(r): r[q] = r[q][s]
+        for q in list(r) if not s.all() else (): r[q] = r[q][s]
         r["cl"] = m[r["cl"]].astype("i4"); self.TT, self.pk, self.depth, self.n = self.TT[k], self.pk[k], self.depth[k], self.n[k]
 
     def split(self, r, thr=0.3):
@@ -226,7 +226,7 @@ class Sorter:
                 if len(st): pos, amp = Dt.locate(F, self.chans, c, rec.geom, rec.dev); out.append((st, c, pos, amp, F.astype("f2")))
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*out)); S = [x for x in self.initial_clusters() if len(x) >= 20]
         if not S: return 0
-        TT, pk, dep = self.templates_from_groups(S); self.TT = np.concatenate([self.TT, TT]); self.pk = np.r_[self.pk, pk]; self.depth = np.r_[self.depth, dep]; self.n = np.r_[self.n, [len(x) for x in S]]
+        TT, pk, dep = self.templates_from_groups(S); self.F = None; self.TT = np.concatenate([self.TT, TT]); self.pk = np.r_[self.pk, pk]; self.depth = np.r_[self.depth, dep]; self.n = np.r_[self.n, [len(x) for x in S]]
         return len(S)
 
     def refine_motion(self, r, bin_s=None, sd=1.0, max_n=1500000):
@@ -255,9 +255,11 @@ class Sorter:
         """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
         skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
-        S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.log("templates")
+        S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.F = None; self.log("templates")
         for it in range(iters):
-            sub = some if it < iters - 2 else None; r = self.match(chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "resid", round(float(np.median(r["R"])) / self.TT[0, 0].size, 3)); self.refit(r)
+            sub = some if it < iters - 2 else None; last = it == iters - 1; r = self.match(features=not last, chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "" if last else "resid %.3f" % (float(np.median(r["R"])) / self.TT[0, 0].size))
+            if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
+            else: self.refit(r)
             if evaluate: evaluate(r["st"], r["cl"])
             if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); self.log("  final prune", d, "echoes", int(x.sum()), "trimmed spikes", n); break  # echo templates stay in the model until here: they absorb the tails
             d = self.prune(r); s = self.split(r); m = [self.merge(r)]
