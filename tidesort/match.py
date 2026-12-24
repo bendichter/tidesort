@@ -9,6 +9,19 @@ from .detect import prefetch
 BL = 32  # time-block length used to index maxima
 
 
+@njit(cache=True, nogil=True, fastmath={"nnan", "nsz", "reassoc"})
+def _peak(x):
+    """Largest value of x. Only comparisons, so the relaxed math flags (which let it vectorize) cannot change the result."""
+    m = x[0]
+    for i in range(1, len(x)): m = max(m, x[i])
+    return m
+
+
+@njit(cache=True, nogil=True)
+def _axpy(x, g, a):
+    for i in range(len(x)): x[i] -= a * g[i]
+
+
 @njit(cache=True, nogil=True)
 def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npass=1, rad=6):
     """Greedy pursuit on correlations B (K,T). Returns times, units, amplitudes, gains (descending gain order)."""
@@ -42,9 +55,10 @@ def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npa
         b0 = max(0, (lo - t0) // BL); b1 = min(nb - 1, (hi - 1 - t0) // BL)
         for q in range(ptr[k], ptr[k + 1]):
             j = np.int64(idx[q])
-            for s in range(lo, hi): B[j, s] -= a * G[q, s - t + nt - 1]
+            _axpy(B[j, lo:hi], G[q, lo - t + nt - 1:hi - t + nt - 1], a)
             for bb in range(b0, b1 + 1):
                 m = root[bs[bb], j]; ai = -1
+                if _peak(B[j, t0 + bb * BL:t0 + (bb + 1) * BL]) <= m: M[j, bb] = 0; continue  # nothing above threshold: the usual case
                 for s in range(bb * BL, (bb + 1) * BL):
                     x = B[j, t0 + s]
                     if x > m and not lock[j, s]: m = x; ai = t0 + s
@@ -69,7 +83,7 @@ def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npa
         for u in range(max(0, t - t0 - refr), min(nb * BL, t - t0 + refr + 1)): lock[k, u] -= 1
         for q in range(ptr[k], ptr[k + 1]):
             j = np.int64(idx[q])
-            for s in range(lo, hi): B[j, s] += a * G[q, s - t + nt - 1]
+            _axpy(B[j, lo:hi], G[q, lo - t + nt - 1:hi - t + nt - 1], -a)
         bv = np.float32(-1e9); bk = k; bt = t
         for q in range(ptr[k], ptr[k + 1]):
             j = np.int64(idx[q])
@@ -83,7 +97,7 @@ def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npa
         for u in range(max(0, bt - t0 - refr), min(nb * BL, bt - t0 + refr + 1)): lock[bk, u] += 1
         for q in range(ptr[bk], ptr[bk + 1]):
             j = np.int64(idx[q])
-            for s in range(lo, hi): B[j, s] -= a * G[q, s - bt + nt - 1]
+            _axpy(B[j, lo:hi], G[q, lo - bt + nt - 1:hi - bt + nt - 1], a)
     return st[:n], cl[:n], am[:n], gn[:n]
 
 
@@ -123,6 +137,22 @@ def subtract(X, st, cl, am, V, chans, nt):
         k = cl[i]
         for u in range(max(0, -st[i]), min(nt, T - st[i])):
             for l in range(chans.shape[1]): X[st[i] + u, chans[k, l]] -= am[i] * V[k, u, l]
+
+
+class Spilled:
+    """Spike features kept in a file: indexing with integers reads rows, indexing with a mask gives a smaller view of the same file."""
+
+    def __init__(self, path, shape, dtype, rows=None):
+        self.path, self.dtype = path, np.dtype(dtype); self.x = np.memmap(path, dtype, "r+", shape=shape); self.rows = np.arange(shape[0]) if rows is None else rows; self.shape = (len(self.rows),) + tuple(shape[1:])
+
+    def __len__(self): return len(self.rows)
+
+    def __getitem__(self, j):
+        j = np.asarray(j)
+        if j.dtype == bool: y = Spilled.__new__(Spilled); y.path, y.dtype, y.x, y.rows = self.path, self.dtype, self.x, self.rows[j]; y.shape = (len(y.rows),) + self.shape[1:]; return y
+        return np.asarray(self.x[self.rows[j]])
+
+    def __setitem__(self, j, v): self.x[self.rows[j]] = v
 
 
 class Matcher:
@@ -169,8 +199,8 @@ class Matcher:
         self._cache[key] = G
         return G
 
-    def run(self, chunks=None, features=False, resid=None):
-        """Match all chunks. Returns dict with st, cl, am, gn, (F, R)."""
+    def run(self, chunks=None, features=False, resid=None, spill=None, limit=6e9):
+        """Match all chunks. Returns dict with st, cl, am, gn, (F, R). Features beyond `limit` bytes go to the file `spill`, if given."""
         rec, nt = self.rec, self.nt; K = len(self.TT); C = rec.nc; off = int(np.argmax(np.abs(self.W[0])))
         chunks = range(rec.n_chunks) if chunks is None else chunks
         m0, m1 = rec.PAD - 256, rec.PAD + rec.STEP + 256
@@ -182,7 +212,17 @@ class Matcher:
             k = (st >= rec.PAD) & (st < rec.PAD + rec.STEP); t = st + i * rec.STEP - rec.PAD + off; k &= (t >= 0) & (t < rec.n)
             if features: r["F"] = r["F"][k].astype("f2"); r["R"] = r["R"][k]
             return dict(st=t[k], cl=cl[k], am=am[k], gn=gn[k], **r)
-        res, q = [], []; per = rec.NFFT * 4 * (K + (C * self.P if features else 0)); inflight = max(3, min(self.workers + 2, int(6e9 / per)))  # bound memory held by queued chunks
+        res, q = [], []; per = rec.NFFT * 4 * (K + (C * self.P if features else 0)) + len(self.idx) * (2 * nt - 1) * 4; inflight = max(3, min(self.workers + 2, int(14e9 / per))); fh, held = None, 0  # bound memory held by queued chunks
+        def take(r):
+            nonlocal fh, held
+            if features:
+                held += r["F"].nbytes
+                if spill and held > limit:
+                    if fh is None:
+                        fh = open(spill, "wb")
+                        for y in res: y["F"].tofile(fh); y["F"] = y["F"][:0].copy()
+                    r["F"].tofile(fh); r["F"] = r["F"][:0].copy()
+            res.append(r)
         with ThreadPoolExecutor(self.workers) as ex:
             for i, raw in prefetch(rec.read, chunks):
                 X = rec.chunk(i, raw); g, seg, sl = self.states(i); TA = self.TT[np.arange(K)[None], g]; Y = torch.nn.functional.conv1d(X.T[:, None], self.wt); T = Y.shape[-1]; Yf = Y.reshape(-1, T); Gs = []; B = None  # Y (C,P,T)
@@ -193,10 +233,11 @@ class Matcher:
                         for s in np.flatnonzero(seg == u):
                             if s * sl < T: B[:, s * sl:(s + 1) * sl] = D @ Yf[:, s * sl:(s + 1) * sl]
                 Bn = B.cpu().numpy(); Yn = Y.transpose(0, 1).contiguous().cpu().numpy() if features else None
-                while len(q) >= inflight: res.append(q.pop(0).result())
+                while len(q) >= inflight: take(q.pop(0).result())
                 q.append(ex.submit(work, i, Bn, Yn, TA, np.stack(Gs), seg, sl))
-            res += [f.result() for f in q]
+            while q: take(q.pop(0).result())
         out = {}
+        if fh is not None: fh.close(); shape = (sum(len(r["st"]) for r in res),) + res[0]["F"].shape[1:]; dt = res[0]["F"].dtype; [r.pop("F") for r in res]; out["F"] = Spilled(spill, shape, dt)
         for k in list(res[0]):  # concatenate one field at a time, releasing the pieces as they are copied
             n = sum(len(r[k]) for r in res); x = np.empty((n,) + res[0][k].shape[1:], res[0][k].dtype); a = 0
             for r in res: y = r.pop(k); x[a:a + len(y)] = y; a += len(y)

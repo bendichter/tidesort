@@ -9,5 +9,7 @@ DARTSORT_DENOISER_ONLY=1 run mps train 3600
 [ -f $O/subtraction_models/subtraction_denoising_pipeline.pt ] || { echo "FAILED denoiser training"; tail -3 $O.train.log; exit 1; }
 rm -f $O/subtraction_models/collisioncleaned_featurization_pipeline.pt
 fi
+# a stage file left half-written by a stopped run cannot be opened: drop it, so that only this stage is repeated
+for h in $O/*.h5(N); do $V/bin/python -I -c 'import sys, h5py; h5py.File(sys.argv[1], "r").close()' $h 2>/dev/null || { echo "repeating ${h:t}"; rm $h; }; done
 run cpu sort $3 || { echo "FAILED sorting"; tr '\r' '\n' < $O.sort.log | grep -E "Error" | tail -3; exit 1; }
 echo "$2 this session $((SECONDS - S)) s"; .venv/bin/python bench/score_si.py $D/gt.npz $O 2>&1 | tail -1

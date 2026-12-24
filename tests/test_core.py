@@ -112,3 +112,11 @@ def test_matching_is_stable_when_units_span_the_probe(tmp_path):
         for a, k in zip(t, u): y[a:a + 61, ch[pk[k]]] += V[k]
         return torch.from_numpy(y)
     rec.chunk = chunk; r = m.run([0]); assert np.isfinite(r["am"]).all() and r["am"].max() < 2 and len(r["st"]) < 1.2 * len(t)
+
+
+def test_spilled_features(tmp_path):
+    from tidesort.match import Spilled
+    x = np.random.default_rng(0).normal(size=(50, 4, 3)).astype("f2"); x.tofile(tmp_path / "f"); s = Spilled(str(tmp_path / "f"), x.shape, "f2"); j = np.array([7, 3, 40]); k = np.arange(50) % 3 != 0
+    assert np.array_equal(s[j], x[j]) and s.shape == x.shape
+    v = s[k]; y = x[k]; assert len(v) == k.sum() and np.array_equal(v[np.array([5, 1])], y[[5, 1]])
+    v[np.array([2, 9])] = 1.0; y[[2, 9]] = 1.0; assert np.array_equal(v[np.arange(len(v))], y)

@@ -22,6 +22,7 @@ class Sorter:
     def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
         self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
+        self.spill = None  # file for the features of very long recordings (set by run)
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
     def log(self, *a): self._log(f"[{time.time() - self.t0:6.1f}s]", *a, flush=True) if self._log is print else self._log(*a)
@@ -77,7 +78,7 @@ class Sorter:
     # ---- refinement
     def match(self, features=True, chunks=None, thr=None):
         m = Matcher(self.rec, self.W, self.TT, self.chans[self.pk], GRID, lambda i, z, f: self.motion.at(np.full(len(z), (i + f) * self.rec.STEP), z), self.depth, thr=thr or self.thr)
-        r = m.run(chunks, features=features); r["st"] += Dt.PRE - int(np.argmax(np.abs(self.W[0]))); return r
+        r = m.run(chunks, features=features, spill=self.spill); r["st"] += Dt.PRE - int(np.argmax(np.abs(self.W[0]))); return r
 
     def refit(self, r, relocate=True):
         """Re-estimate templates from cleaned features; recentre channel sets when the peak moved."""
@@ -265,7 +266,7 @@ class Sorter:
 
     motion_kw = dict(bin_s=0.2, sd=0.5)
 
-    SKIP = ("rec", "_log", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
+    SKIP = ("rec", "_log", "spill", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
 
     def save_state(self, path, it):
         """Everything the next round needs, so that a stopped run can continue (the file is only ever read back by this program)."""
@@ -283,6 +284,7 @@ class Sorter:
     def run(self, out=None, iters=8, cache=None, evaluate=None, checkpoint=None):
         """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
         skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
+        if out: self.spill = out + ".features.tmp"
         first = self.load_state(checkpoint) if checkpoint and os.path.exists(checkpoint) else 0
         if not first: self.start(cache)
         for it in range(first, iters):
@@ -296,6 +298,7 @@ class Sorter:
             d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
             if checkpoint: self.save_state(checkpoint, it)
         self.r = r
+        if self.spill and os.path.exists(self.spill): os.remove(self.spill)
         if out:
             os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o]); np.save(out + "/scores.npy", np.sqrt(np.maximum(r["gn"][o], 0)).astype("f4"))
             json.dump(dict(seconds=time.time() - self.t0), open(out + "/time.json", "w"))
