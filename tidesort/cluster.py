@@ -44,7 +44,18 @@ def lda(x, y, ridge=0.5):
     return x @ w / s, y @ w / s
 
 
-def merge_unimodal(X, lab, st=None, thr=0.25, cap=3000, rng=None, n_try=6):
+def pair_valley(A, B, cap=3000, local=4, rng=None, ridge=0.5):
+    """Valley between two clusters. When one is much larger, only its points nearest to the small one are compared:
+    a small dense group at the flank of a huge cloud is invisible in the full histogram."""
+    rng = rng or np.random.default_rng(0)
+    if len(A) > len(B): A, B = B, A
+    if len(A) > cap: B = B[rng.choice(len(B), max(30, int(len(B) * cap / len(A))), False)]; A = A[rng.choice(len(A), cap, False)]
+    if len(B) > local * len(A):
+        m = A.mean(0); B = B[np.argpartition(((B - m) ** 2).sum(1), local * len(A) - 1)[:local * len(A)]]
+    p, q = lda(A, B, ridge); return valley(np.r_[p, q])[0]
+
+
+def merge_unimodal(X, lab, st=None, thr=0.25, cap=3000, rng=None, n_try=6, local=10**9, ridge=0.5):
     """Agglomerate clusters whose union is unimodal along their discriminating direction."""
     rng = rng or np.random.default_rng(0); lab = np.unique(lab, return_inverse=True)[1]
     while lab.max() > 0:
@@ -56,9 +67,7 @@ def merge_unimodal(X, lab, st=None, thr=0.25, cap=3000, rng=None, n_try=6):
         for a, b in sorted(cand, key=lambda q: D[q]):
             key = (uid[a], uid[b])
             if key not in cache:
-                ia, ib = idx[a], idx[b]; f = min(1.0, cap / max(len(ia), len(ib)))
-                ia = ia if f == 1 else rng.choice(ia, max(min(len(ia), 30), int(len(ia) * f)), False); ib = ib if f == 1 else rng.choice(ib, max(min(len(ib), 30), int(len(ib) * f)), False)
-                p, q = lda(X[ia], X[ib]); cache[key] = valley(np.r_[p, q])[0]
+                cache[key] = pair_valley(X[idx[a]], X[idx[b]], cap, local, rng, ridge)
             if cache[key] < best[0]:
                 best = (cache[key], (a, b))
                 if cache[key] == 0: break

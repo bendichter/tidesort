@@ -15,7 +15,7 @@ def _kern(a, b, ls=20.0): return np.exp(-((a[:, None] - b[None]) ** 2).sum(-1) /
 
 
 def _window_job(X, z, core, nn, seed, res):
-    lab = Cl.leiden_labels(nn, res=res, seed=seed); return Cl.merge_unimodal(X, lab, rng=np.random.default_rng(seed))
+    lab = Cl.leiden_labels(nn, res=res, seed=seed); return Cl.merge_unimodal(X, lab, rng=np.random.default_rng(seed), local=2)
 
 
 class Sorter:
@@ -45,7 +45,7 @@ class Sorter:
             out[j] = np.einsum("tl,nlp->ntp", M.astype("f4"), self.F[idx[j]].astype("f4"))
         return out, tgt
 
-    def initial_clusters(self, spacing=40.0, half=45.0, max_n=30000, dims=20, res=2.0):
+    def initial_clusters(self, spacing=40.0, half=45.0, max_n=30000, dims=80, res=2.0):
         d = self.motion.at(self.st, self.pos[:, 1]); zr = self.pos[:, 1] + d; g = self.rec.geom; cs = np.arange(g[:, 1].min(), g[:, 1].max() + spacing, spacing); jobs = []
         for w, c in enumerate(cs):
             idx = np.flatnonzero(np.abs(zr - c) < half)
@@ -138,7 +138,7 @@ class Sorter:
                 if close or co[qc] > 0.8: q = q if close else qc; out.append((np.sqrt(max(D[q], 0)), k, j, q, co[qc], close, nm))
             return out
         def test(p):
-            D, k, j, q, co, close, nm = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 4000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
+            D, k, j, q, co, close, nm = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 8000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
             for s, c, M in ((sk, a, None), (sj, b, SH[q])):
                 s = s if f == 1 else rg.choice(s, max(min(30, len(s)), int(f * len(s))), False); gi = np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)
                 Tk, Tj = self.TT[k][gi][:, a], self.TT[j][gi][:, b] @ SH[q]; w = Tk - Tj; F = r["F"][s][:, c].astype("f4"); F = F if M is None else F @ M

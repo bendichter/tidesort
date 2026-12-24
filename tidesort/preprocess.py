@@ -15,7 +15,7 @@ class Recording:
     STEP = 60000
     PAD = (NFFT - STEP) // 2
 
-    def __init__(self, path, geom, fs=30000, n_file_channels=None, device=None, cmr=True, temporal_whiten=True, hp=300.0, dtype="int16", seed=0):
+    def __init__(self, path, geom, fs=30000, n_file_channels=None, device=None, cmr=True, temporal_whiten=True, hp=300.0, dtype="int16", seed=0, cov="all"):
         self.geom = np.asarray(geom, "f4"); self.nc = len(geom); self.fs = fs; self.cmr = cmr
         self.nfile = n_file_channels or self.nc
         self.raw = np.memmap(path, dtype, "r").reshape(-1, self.nfile)
@@ -24,7 +24,7 @@ class Recording:
         self.hp = np.abs(sosfreqz(butter(3, hp, "high", fs=fs, output="sos"), 2 * np.pi * f / fs)[1])
         self.H = torch.tensor(self.hp, dtype=torch.float32, device=self.dev)[:, None]
         self.Wh = None
-        self._fit(temporal_whiten, np.random.default_rng(seed))
+        self.cov = cov; self._fit(temporal_whiten, np.random.default_rng(seed))
 
     def read(self, i):
         a = i * self.STEP - self.PAD; b = a + self.NFFT
@@ -44,6 +44,7 @@ class Recording:
         """Mask (T,C) of samples with no threshold crossing nearby in time or space."""
         mad = np.median(np.abs(x[::7]), 0) / 0.6745
         ev = torch.from_numpy((np.abs(x) > thr * mad).astype("f4")) @ torch.from_numpy(nb.astype("f4"))
+        if self.cov == "all": return np.ones(x.shape, bool)
         ev = torch.nn.functional.max_pool1d((ev.T[None] > 0).float(), 61, 1, 30)[0].T
         return ev.numpy() == 0
 
