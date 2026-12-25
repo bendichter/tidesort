@@ -19,6 +19,7 @@ class Motion:
 def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, smooth=1.0, sweeps=8, sd_nb=3.0, neff=5.0):
     """Cross-correlate every pair of time bins in overlapping depth windows, then solve for smooth motion."""
     bs = int(bin_s * rec.fs); T = int(np.ceil(rec.n / bs)); z0, z1 = rec.geom[:, 1].min() - 40, rec.geom[:, 1].max() + 40
+    if len(st) < max(T, 50) or T < 3: mo = Motion(np.zeros((T, 1)), [(z0 + z1) / 2], bs); mo.noise = np.zeros(1); return mo  # fewer than one spike per bin: motion cannot be measured
     nz = int(np.ceil((z1 - z0) / dy)); na = 6; la = np.log(amp); q = np.quantile(la, np.linspace(0, 1, na + 1)[1:-1]); ab = np.searchsorted(q, la)
     R = np.zeros((T * na * nz), "f4"); idx = ((st // bs) * na + ab) * nz + np.clip((depth - z0) / dy, 0, nz - 1).astype(int)
     R = np.bincount(idx.astype("i8"), minlength=len(R)).astype("f4").reshape(T, na, nz); R = gaussian_filter1d(np.sqrt(R), 2.5 / dy, axis=2)
@@ -40,6 +41,7 @@ def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, s
     s2 = np.ones(nw); solved = np.zeros(nw, bool)
     for it in range(4 + sweeps):
         for w in range(nw):
+            if not W0[w].any(): continue  # no two bins of this window can be compared: it stays at zero
             y = D[w][ii, jj]; wt = W0[w]
             if solved[w]: wt = wt / (1 + ((y - (p[jj, w] - p[ii, w])) / 3) ** 2)
             L = np.zeros((T, T)); L[ii, jj] = -wt; L += L.T; L[np.diag_indices(T)] = -L.sum(1); m = wt.sum() / T; rhs = np.bincount(jj, wt * y, T) - np.bincount(ii, wt * y, T)

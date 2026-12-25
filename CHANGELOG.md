@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0a2 (unreleased)
+
+- Recordings with few spikes no longer stop the program with "need at least one array to concatenate". The spike shapes used for detection are now learned from more of the recording, and from fewer spikes. Standard shapes are used when there are almost no spikes.
+- Recordings with few negative-going spikes and many positive-going ones were sorted with positive-going shapes only. Negative-going shapes are now used as well.
+- When there are few spikes, the pieces of a unit are joined before small units are removed, and the search for missed units uses a higher threshold. Without these two changes, such recordings lost real units and gained false ones.
+- A recording in which no unit is found gives empty result files, not an error.
+- The results of recordings with enough spikes (400 negative-going events in the 12 two-second pieces that are examined first) do not change.
+
 ## 0.2.0a1 (2026-12-25)
 
 This is the first version on PyPI. It is an alpha version, and its benchmark results on the test recordings are not available yet.

@@ -18,11 +18,21 @@ def _nbidx(d, r, device):
     nb = [np.flatnonzero(x < r) for x in d]; m = max(map(len, nb)); return torch.tensor(np.stack([np.r_[x, np.full(m - len(x), i)] for i, x in enumerate(nb)]), device=device)
 
 
+def standard_shapes(rec):
+    """Typical spike waveforms (n, NT) as they look after the temporal filter of this recording, aligned like detected spikes."""
+    t = (np.arange(rec.NFFT) - rec.NFFT // 2) / rec.fs * 1000; x = []  # ms
+    for width in (0.08, 0.13, 0.2, 0.3):
+        for late, delay, spread in ((0.0, 0.5, 0.3), (0.25, 0.35, 0.2), (0.25, 0.6, 0.35), (0.6, 0.35, 0.2), (0.6, 0.6, 0.35)): x.append(-np.exp(-(t / width) ** 2) + late * np.exp(-((t - delay) / spread) ** 2))
+    y = np.fft.irfft(np.fft.rfft(np.array(x), axis=1) * rec.H.cpu().numpy()[:, 0], rec.NFFT, axis=1); c = np.abs(y).argmax(1)
+    y = np.stack([v[k - PRE:k - PRE + NT] for v, k in zip(y, c)]); y = y * -np.sign(y[:, PRE:PRE + 1]); return (y / np.linalg.norm(y, axis=1, keepdims=True)).astype("f4")
+
+
 def learn_basis(rec, P=8, J=8, Jp=4, n_chunks=12, thr=5.5, seed=0):
     """Temporal PCs (P,NT), and unit-norm prototype shapes expressed in that basis: J negative-going and up to Jp positive-going ones."""
     d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = _nbidx(d, 60, rec.dev)
-    sn, sp = [], []
-    for i in np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int)):
+    sn, sp = [], []; first = np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int))
+    for q, i in enumerate(np.r_[first, np.random.default_rng(seed).permutation(np.setdiff1d(np.arange(rec.n_chunks), first))]):
+        if q >= len(first) and sum(map(len, sn)) >= 50 * J: break  # quiet recordings need more than the first chunks
         x = rec.chunk(i).T.contiguous(); a = x.abs()  # the largest deflection of either sign nearby defines the event
         pk = _localmax(a, 20, nb) & (a > thr); pk[:, :200] = False; pk[:, -200:] = False
         c, t = torch.nonzero(pk, as_tuple=True); s = x[c[:, None], t[:, None] - PRE + torch.arange(NT, device=rec.dev)]
@@ -30,10 +40,14 @@ def learn_basis(rec, P=8, J=8, Jp=4, n_chunks=12, thr=5.5, seed=0):
     from sklearn.cluster import KMeans
     rng = np.random.default_rng(seed)
     def sub(q): q = np.concatenate(q); q = q[rng.permutation(len(q))[:60000]]; nr = np.linalg.norm(q, axis=1); return q[nr < np.percentile(nr, 99)] if len(q) else q
-    sn, sp = sub(sn), sub(sp); C = sn.T @ sn + sp.T @ sp; w, v = np.linalg.eigh(C); W = v[:, ::-1][:, :P].T.astype("f4").copy(); U = []
+    sn, sp = sub(sn), sub(sp); few = rec.quiet = len(sn) < 50 * J
+    if few: G = standard_shapes(rec); G = np.concatenate([G, np.roll(G, 1, 1), np.roll(G, -1, 1)]); nr = np.median(np.linalg.norm(sn, axis=1)) if len(sn) else 10.0  # shapes to add when the recording has too few spikes to learn from
+    C = sn.T @ sn + sp.T @ sp + (nr ** 2 * G.T @ G if few else 0); w, v = np.linalg.eigh(C); W = v[:, ::-1][:, :P].T.astype("f4").copy(); U = []
     for q, j in ((sn, J), (sp, Jp)):
-        if len(q) < 50 * j: continue
+        j = min(j, len(q) // 50)  # fewer shapes when there are few spikes to learn them from
+        if j < (1 if few else Jp): continue
         f = q @ W.T; f /= np.linalg.norm(f, axis=1, keepdims=True); u = KMeans(j, n_init=2, random_state=seed).fit(f).cluster_centers_; U.append(u / np.linalg.norm(u, axis=1, keepdims=True))
+    if not U: f = G @ W.T; f /= np.linalg.norm(f, axis=1, keepdims=True); u = KMeans(3, n_init=2, random_state=seed).fit(f).cluster_centers_; U.append(u / np.linalg.norm(u, axis=1, keepdims=True))
     return W, np.concatenate(U).astype("f4")
 
 

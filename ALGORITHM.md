@@ -21,6 +21,7 @@ The second idea is repetition. tidesort goes through the recording eight times. 
 
 - Eight temporal components are learned from isolated events. Every waveform is then described by 32 channels × 8 components.
 - Spikes are detected with a set of universal templates: up to 12 waveform shapes (8 negative and up to 4 positive) at 4 spatial sizes. The threshold is 6 noise standard deviations.
+- When a recording has fewer than 400 negative-going events in the 12 two-second pieces that are examined first, more pieces are read. If there are still too few, one shape is learned per 50 events, and three standard shapes are used when there are fewer than 50. In these quiet recordings, the pieces of each unit are merged before small units are removed, and missed units are searched for at a threshold of 6, not 5. Whitening reduces noise along spike shapes when spikes are frequent, so 5 is a safe threshold only in recordings with many spikes.
 - Each spike gets a position from the Gaussian spatial profile that fits it best.
 
 ### 3. First Motion Estimate

@@ -40,6 +40,7 @@ class Sorter:
     def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
         self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
+        self.quiet = False  # too few spikes to learn their shapes in the usual way (set by detect)
         self.mid = None; self.spill = None  # file for the features of very long recordings (set by run)
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
@@ -49,7 +50,7 @@ class Sorter:
     def detect(self, thr=6.0, cache=None):
         if cache and os.path.exists(cache + ".npz"):
             z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
-        self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
+        self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); self.quiet = self.rec.quiet; det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
         for i, x in Dt.prefetch(self.rec.read, range(self.rec.n_chunks)):
             st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, F.astype("f2")))
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st))
@@ -66,10 +67,10 @@ class Sorter:
         return out, tgt
 
     def initial_clusters(self, spacing=40.0, half=45.0, max_n=30000, dims=80, res=2.0):
-        d = self.motion.at(self.st, self.pos[:, 1]); zr = self.pos[:, 1] + d; g = self.rec.geom; cs = np.arange(g[:, 1].min(), g[:, 1].max() + spacing, spacing); jobs = []
+        d = self.motion.at(self.st, self.pos[:, 1]); zr = self.pos[:, 1] + d; g = self.rec.geom; cs = np.arange(g[:, 1].min(), g[:, 1].max() + spacing, spacing); jobs = []; least = self.min_spikes if self.quiet else 100
         for w, c in enumerate(cs):
             idx = np.flatnonzero(np.abs(zr - c) < half)
-            if len(idx) < 100: continue
+            if len(idx) < least: continue
             if len(idx) > max_n: idx = np.sort(self.rng.choice(idx, max_n, False))
             X, _ = self.register(idx, d[idx], np.array([g[:, 0].mean(), c])); X = X[:, :24].reshape(len(idx), -1); X -= X.mean(0); u, V = np.linalg.eigh(X.T @ X); X = X @ V[:, ::-1][:, :dims]
             jobs.append((idx, zr[idx], (c - spacing / 2, c + spacing / 2), X, Cl.neighbors(X, device=self.rec.dev)))
@@ -202,7 +203,7 @@ class Sorter:
     def weak(self, r):
         """Units whose median spike score is below the floor."""
         o = np.argsort(r["cl"], kind="stable"); s = np.sqrt(np.maximum(r["gn"][o], 0)); e = np.r_[0, np.cumsum(np.bincount(r["cl"], minlength=len(self.TT)))]
-        return np.array([b > a and np.median(s[a:b]) < self.floor for a, b in zip(e[:-1], e[1:])])
+        return np.array([b > a and np.median(s[a:b]) < self.floor for a, b in zip(e[:-1], e[1:])], bool)
 
     def align(self, r):
         """Shift spike times so that each unit's largest deflection, on its peak channel, defines its spike time."""
@@ -230,6 +231,7 @@ class Sorter:
 
     def discover(self, r, thr=5.0, chunks=None):
         """Detect and cluster what the current templates leave unexplained; append the resulting units."""
+        if self.quiet: thr = 6.0  # frequent spikes shrink the noise along spike shapes during whitening; without them, 5 lets in too many noise events
         rec = self.rec; det = Dt.Detector(rec, self.W, self.U, self.chans, thr); ch = self.chans[self.pk]; nt = self.W.shape[1]; st0 = r["st"] - Dt.PRE + rec.PAD
         def prep(i):
             x = rec.chunk(i).cpu().numpy().copy(); lo, hi = np.searchsorted(r["st"], [i * rec.STEP - rec.PAD - 100, (i + 1) * rec.STEP + rec.PAD + 100]); sg = rec.STEP // 10; t = r["st"][lo:hi]; b = t // sg; u, inv = np.unique(b, return_inverse=True)
@@ -249,6 +251,7 @@ class Sorter:
                 if n is not None: q.append((n, ex.submit(prep, n)))
                 Y = torch.nn.functional.conv1d(torch.from_numpy(f.result()).to(rec.dev).T[:, None], det.wt); st, c, sc, F = det.detect(i, Y)
                 if len(st): pos, amp = Dt.locate(F, self.chans, c, rec.geom, rec.dev); out.append((st, c, pos, amp, F.astype("f2")))
+        if not out: return 0
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*out)); S = [x for x in self.initial_clusters() if len(x) >= 20]
         if not S: return 0
         TT, pk, dep = self.templates_from_groups(S); self.F = None; self.TT = np.concatenate([self.TT, TT]); self.pk = np.r_[self.pk, pk]; self.depth = np.r_[self.depth, dep]; self.n = np.r_[self.n, [len(x) for x in S]]
@@ -289,7 +292,12 @@ class Sorter:
 
     def start(self, cache=None):
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
-        S = self.initial_clusters(); self.TT, self.pk, self.depth = self.templates_from_groups(S); self.F = None; self.log("templates")
+        S = self.initial_clusters(); shape = (0, len(GRID), self.chans.shape[1], len(self.W))
+        self.TT, self.pk, self.depth = self.templates_from_groups(S) if S else (np.zeros(shape, "f4"), np.zeros(0, int), np.zeros(0, "f4")); self.F = None; self.log("templates")
+
+    def nothing(self):
+        """An empty result, for recordings in which no unit was found."""
+        self.log("no units found"); return dict(st=np.zeros(0, "i8"), cl=np.zeros(0, "i4"), am=np.zeros(0, "f4"), gn=np.zeros(0, "f4"))
 
     def run(self, out=None, iters=8, cache=None, evaluate=None, checkpoint=None):
         """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
@@ -300,6 +308,7 @@ class Sorter:
         else: self.start(cache)
         for it in range(first, iters):
             sub = some if it < iters - 2 else None; last = it == iters - 1; mid, self.mid = self.mid, None
+            if not len(self.TT): r = self.nothing(); break
             if mid is None:
                 r = self.match(features=not last, chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "" if last else "resid %.3f" % (float(np.median(r["R"])) / self.TT[0, 0].size)); mid = dict(stage="matched", r=r)
                 if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
@@ -307,7 +316,12 @@ class Sorter:
                 if evaluate: evaluate(r["st"], r["cl"])
                 if last: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); self.log("  final prune", d, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
             r = mid["r"]; save = (lambda: self.save_state(checkpoint, it, mid)) if checkpoint and isinstance(r["F"], Spilled) else lambda: None  # long rounds are saved step by step
+            if mid["stage"] == "matched" and self.quiet:  # join the pieces of each unit before small units are dropped
+                for q in range(6):
+                    if not self.merge(r): break
+                self.log("  merged first ->", len(self.TT))
             if mid["stage"] == "matched": save(); mid["d"] = self.prune(r); mid["s"] = self.split(r); mid["m"] = []; mid["stage"] = "split"; self.log("  split"); save()
+            if not len(self.TT): continue
             m = mid["m"]
             while len(m) < 6 and (not m or m[-1]): m.append(self.merge(r)); self.log("  merge pass", len(m)); save()
             d, s = mid["d"], mid["s"]; d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")

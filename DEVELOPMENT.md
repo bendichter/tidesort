@@ -61,6 +61,14 @@ Version 1 depended on `leidenalg` and `igraph`, which use the GPL, and was relea
 
 The two versions were compared on five simulated tuning recordings of 150 units each. The new version found 722 of the 750 units, and the old version found 724. A comparison on two sections of the KS042 hybrid is not finished. The test recordings have not been sorted again with the new version, so the results in the README are for version 1.
 
+### Quiet Recordings
+
+A test on SpikeForest recordings showed that 0.2.0a1 stopped with an error when a recording had few spikes. All benchmark and tuning recordings until then had many. The error was in the step that learns spike shapes for detection.
+
+The fix was developed on simulated quiet recordings only. Removing the error alone was not enough: in simulations with two units, the program then found either no units or up to 70 false ones. With the final version, eight simulated quiet recordings gave exactly their true units, two recordings of noise gave no units, and a five-second recording with 30 spikes gave no units, because a unit needs at least 40 spikes. These simulations have white noise and well-isolated units, so real recordings are harder.
+
+The failed SpikeForest runs count as failures of 0.2.0a1. Results of the fixed version are reported separately, because the failures on these recordings led to the fix.
+
 ## Known Gaps
 
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
