@@ -52,11 +52,21 @@ The dense NYU-37 recording was too slow for `v1`, and long runs were being stopp
 
 No setting was changed after a test score was seen, and every test recording that was sorted is reported.
 
+## License Change
+
+Version 1 depended on `leidenalg` and `igraph`, which use the GPL, and was released under the GPL. Later versions are released under the MIT License. Two things were done for this:
+
+- Clustering was moved to `graspologic-native`, which has an MIT license. On 13 windows of real spikes it reached nearly the same modularity (0.5100, compared with 0.5107) and was about four times faster.
+- The source was compared with the Kilosort4 and DARTsort sources, token by token, because both are cited as sources of ideas and Kilosort4 uses the GPL. The only matches were short generic fragments, such as lists of strings.
+
+The two versions were compared on complete tuning recordings before the change was accepted.
+
 ## Known Gaps
 
 - There is no comparison with other recent sorters.
 - There is no test on recordings without added or simulated ground truth, and no test by people who curate spike sorting.
 - The Kilosort4 baseline was Ben Dichter's fork at commit `d596b6a`, which has two commits for faster spike detection on top of MouseLand `0e07514`. The first version of these documents did not say so. The speed of stock Kilosort4 was not measured.
+- The Kilosort4 baseline had a rounding problem on the Apple GPU, found after the results were published. Kilosort4 learns its spike shapes from isolated peaks, and a few valid ones were left out. On a 1-minute tuning recording, the number of units found with and without the problem was the same (76 of 142 above 0.8 accuracy). The baseline has not been repeated with the fix yet.
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
 - tidesort has only been run on Apple hardware. The code selects CUDA or the CPU when there is no Apple GPU, but neither has been tested on a full recording.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.
