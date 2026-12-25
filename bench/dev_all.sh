@@ -1,1 +1,1 @@
-for k in $1; do timeout 2400 .venv/bin/python bench/dev.py /Volumes/Data/spikesort-bench/dev/$k 5 > /Volumes/Data/spikesort-bench/dev/tide_$k.log 2>&1 || echo FAILED $k >> /Volumes/Data/spikesort-bench/dev/tide_$k.log; done
+: ${BENCH_DATA:?set BENCH_DATA to the benchmark folder}; for k in $1; do timeout 2400 .venv/bin/python bench/dev.py $BENCH_DATA/dev/$k 5 > $BENCH_DATA/dev/tide_$k.log 2>&1 || echo FAILED $k >> $BENCH_DATA/dev/tide_$k.log; done

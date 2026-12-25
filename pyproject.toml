@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tidesort"
+version = "0.1.0"
+description = "Drift-aware spike sorter for high-density probes (research prototype, written by an AI model)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = ["numpy", "scipy", "torch", "numba", "joblib", "scikit-learn", "igraph", "leidenalg"]
+
+[project.optional-dependencies]
+bench = ["spikeinterface", "MEArec", "h5py"]
+test = ["pytest"]
+
+[project.urls]
+Repository = "https://github.com/bendichter/tidesort"
+
+[tool.setuptools]
+packages = ["tidesort"]

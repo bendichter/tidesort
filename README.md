@@ -2,9 +2,19 @@
 
 A drift-aware spike sorter for high-density probes, benchmarked against Kilosort4 and DARTsort.
 
+> **An AI model wrote this software.** Claude, made by Anthropic, designed the method, wrote the code and ran the benchmarks, starting from a one-sentence request. The code has not been through human review. [DEVELOPMENT.md](DEVELOPMENT.md) describes how it was made, what it was tuned on and what has not been checked.
+
 ## Status
 
-This is a research prototype. It has been tested on simulated and hybrid recordings only. It has no graphical interface, no installer and no license yet.
+This is a research prototype. It has been tested on simulated and hybrid recordings only, and only on one Apple computer. Do not rely on it for scientific conclusions without checking its output.
+
+## Installation
+
+```
+pip install git+https://github.com/bendichter/tidesort
+```
+
+Python 3.11 or later is required.
 
 ## Method
 
@@ -17,6 +27,8 @@ This is a research prototype. It has been tested on simulated and hybrid recordi
 Each template is a smooth function of probe displacement (a Gaussian process), so the raw data are never interpolated. Matching is greedy with exact subtraction of overlapping spikes.
 
 ## Results
+
+The scores behind these tables, including the score of every true unit, are in [`results/`](results).
 
 ### Published Kilosort4 recordings
 
@@ -55,16 +67,16 @@ DARTsort is equal or slightly better when the probe does not move. tidesort leav
 
 ### Speed
 
-On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on the same Mac (M5 Max, 64 GB), tidesort took 78 minutes and Kilosort4 took 52 minutes. tidesort found 90 of 100 units and Kilosort4 found 83. KS042 was used for tuning, so that score is not a test result. The other runs shared the machine, so their times are not comparable. The densest recording, NYU-37, took tidesort 6.7 hours, partly with slower code.
+On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on the same Mac (M5 Max, 64 GB), tidesort took 78 minutes and Kilosort4 took 52 minutes. tidesort found 90 of 100 units. Kilosort4 found 83 in this run and 84 in an earlier one. KS042 was used for tuning, so that score is not a test result. The other runs shared the machine, so their times are not comparable. The densest recording, NYU-37, took tidesort 6.7 hours, partly with slower code.
 
 ## Test Protocol
 
 - **Frozen code.** All settings were fixed at git tag `v1` before any test recording was sorted. Tag `v1-fast` is faster and can continue interrupted runs. Its output was identical to `v1` on every recording checked (`bench/check_match.py`, `bench/check_same.py`, `bench/check_resume.py`).
 - **Tuning data.** Tuning used recordings from `bench/simulate.py`, the KS042 hybrid (whole and in two sections), and one short MEArec recording.
-- **Test data.** The six published simulations, the NYU-37 and ZFM-01936 hybrids, and nine MEArec recordings with a new random seed were used for testing only. The medium-drift simulation had been sorted with Kilosort4 before the freeze, to check the baseline.
+- **Test data.** The six [published simulations](https://janelia.figshare.com/articles/dataset/Simulations_from_kilosort4_paper/25298815), the NYU-37 and ZFM-01936 hybrids, and nine MEArec recordings with a new random seed were used for testing only. The medium-drift simulation had been sorted with Kilosort4 before the freeze, to check the baseline.
 - **Shared material.** The tuning simulator uses the same public waveform library as the published simulations. Units, positions, spike trains, drift and noise differ. The MEArec test recordings use the same template library as the tuning recording. The two hybrid recordings are therefore the most independent test.
-- **Score on the published recordings.** A unit counts as found when `1 - FP - FN >= 0.8`, with spikes matched within 0.2 ms. This is the definition in the Kilosort4 paper.
-- **Score on MEArec.** SpikeInterface compares each sorting with the ground truth, as in the DARTsort preprint. A unit is well detected when its accuracy is at least 0.8.
+- **Score on the published recordings.** A unit counts as found when `1 - FP - FN >= 0.8`, with spikes matched within 0.2 ms. This is the definition in the [Kilosort4 paper](https://doi.org/10.1038/s41592-024-02232-7).
+- **Score on MEArec.** SpikeInterface compares each sorting with the ground truth, as in the [DARTsort preprint](https://doi.org/10.1101/2023.08.11.553023). A unit is well detected when its accuracy is at least 0.8.
 
 ## Limits
 
@@ -96,3 +108,10 @@ The output folder holds `spike_times.npy` (samples), `spike_clusters.npy`, `ampl
 | `run_ks4.py`, `ks4_queue.sh`, `mearec_ks4.sh` | Kilosort4 baseline |
 | `run_dartsort.py`, `dart_queue.sh` | DARTsort baseline |
 | `mearec_recordings.py`, `simulate.py` | Generate recordings |
+| `export_results.py` | Writes the files in `results/` |
+
+The shell scripts read the location of the data from `BENCH_DATA`, the Kilosort4 Python from `KILOSORT_PYTHON`, and the DARTsort environment from `DARTSORT_VENV`. The benchmark recordings are not included here. Many scripts in `bench/` are one-off diagnostics from development.
+
+## License
+
+tidesort is released under the GNU General Public License, version 3 or later. It depends on `igraph` and `leidenalg`, which use the GPL as well.

@@ -1,7 +1,7 @@
 #!/bin/zsh
 # dartsort.sh <dir> <out name> [time limit s]: DARTsort baseline on a prepared folder.
 # Its denoiser network is trained on the Apple GPU (the run then stops by itself), everything else runs on its native CPU path.
-V=/Users/bdichter/dev/tidesort-baselines/dartsort-venv; D=$1; O=$D/$2; export PATH=$PATH:/usr/sbin
+V=${DARTSORT_VENV:?set DARTSORT_VENV to a virtual environment with DARTsort}; D=$1; O=$D/$2; export PATH=$PATH:/usr/sbin
 run() { timeout ${3:-14400} env PYTORCH_ENABLE_MPS_FALLBACK=1 DYLD_LIBRARY_PATH=$V/lib/python3.12/site-packages/torch/lib NUMBA_THREADING_LAYER=omp KMP_DUPLICATE_LIB_OK=TRUE $V/bin/python bench/run_dartsort.py $D/data.bin $D/gt.npz $O $1 > $O.$2.log 2>&1; }
 S=$SECONDS
 if [ ! -f $O/subtraction.h5 ]; then  # otherwise an earlier run was stopped later on: DARTsort continues from its last finished stage

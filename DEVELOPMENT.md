@@ -1,0 +1,62 @@
+# Development Record
+
+## Authorship
+
+An AI model wrote tidesort. Claude, made by Anthropic, designed the method, wrote all the code, ran the benchmarks and wrote the documentation, working in [Claude Code](https://claude.com/claude-code). Every commit message that names a co-author gives the model version.
+
+The commits list Ben Dichter as author because Claude worked on his computer with his git settings. His part was the request, the computer and the decision to release. The complete request was:
+
+> build a state-of-the-art spike sorter using the same metrics as, or benchmarks as Kilo Sort 4 and Dart Sort.
+
+He gave no other technical direction. The session that produced this code did not include a human review of the code, the method or the results. Please read the results with that in mind, and please report mistakes as issues.
+
+## Timeline
+
+The work took about 24 hours, from the morning of December 24 to the morning of December 25, 2026 (US Eastern time), on one Mac with an M5 Max chip and 64 GB of memory. Much of that time was spent waiting for sorters to run.
+
+| Step | Commit or tag |
+|---|---|
+| First version, with a simulator and a scorer | `38b548c` |
+| Development on tuning data | `38b548c` to `73e08a8` |
+| Method frozen | tag `v1` (`73e08a8`) |
+| Speed and restart changes, with output checked against `v1` | tag `v1-fast` (`2add2b3`) |
+| Results | `622fb17` |
+
+The history is published unedited, so the order of these steps can be checked.
+
+## Sources of Ideas
+
+The design uses ideas from published work, including the [Kilosort4 paper](https://doi.org/10.1038/s41592-024-02232-7) and the [DARTsort preprint](https://doi.org/10.1101/2023.08.11.553023). Universal templates, graph clustering, decentralized motion registration, drift-dependent templates and matching pursuit all existed before this project.
+
+Claude read parts of the Kilosort4 and DARTsort source code while getting both programs to run on an Apple computer. No code was knowingly copied from either one. `bench/run_ks4.py` and `bench/run_dartsort.py` replace some functions of those programs while they run, so that they work on an Apple GPU.
+
+## Tuning
+
+Settings were chosen by looking at scores on these recordings:
+
+- simulations made with `bench/simulate.py`
+- the KS042 hybrid, whole and in two sections
+- one 1-minute MEArec recording
+
+The last choices before the freeze were the match threshold and the floor on a unit's median spike score. They were picked by comparing scores on six tuning recordings.
+
+The first set of nine MEArec recordings shared units with the MEArec tuning recording. It was replaced with a new set from a new random seed before any sorter ran on it.
+
+## Changes After the Freeze
+
+The dense NYU-37 recording was too slow for `v1`, and long runs were being stopped by a 2-hour limit on background jobs. The code was made faster and able to continue a stopped run. The new code gave exactly the same spikes, units and amplitudes as `v1` on two complete tuning recordings, and the same matching output on parts of two published recordings.
+
+- The medium-drift simulation and all nine MEArec recordings were sorted with `v1`.
+- NYU-37 was started with `v1` and finished with later versions.
+- The other published recordings were sorted with `v1-fast`.
+
+No setting was changed after a test score was seen, and every test recording that was sorted is reported.
+
+## Known Gaps
+
+- There is no comparison with other recent sorters.
+- There is no test on recordings without added or simulated ground truth, and no test by people who curate spike sorting.
+- The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
+- tidesort has only been run on Apple hardware. The code selects CUDA or the CPU when there is no Apple GPU, but neither has been tested on a full recording.
+- The cause of the 195 false units on the fast-drift simulation has not been investigated.
+- The code is dense and has few comments.
