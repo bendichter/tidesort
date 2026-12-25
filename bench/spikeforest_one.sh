@@ -7,5 +7,5 @@ case $1 in
  kilosort4) P=${KILOSORT_PYTHON:?}; export PYTHONPATH=${KILOSORT_SOURCE:?};;
  lupin) P=${LUPIN_PYTHON:?};;
 esac
-cd $B/spikeforest; timeout ${4:-3600} $P $W/spikeforest_run.py $1 $2 $R > $L/$3.$1_$2.log 2>&1 < /dev/null; c=$?
+cd $B/spikeforest; $B/sf_env/bin/python $W/run_guarded.py ${4:-3600} ${SF_MEMORY_GB:-40} $P $W/spikeforest_run.py $1 $2 $R > $L/$3.$1_$2.log 2>&1 < /dev/null; c=$?
 if [ $c = 0 ]; then tail -1 $L/$3.$1_$2.log; else mkdir -p $O; echo "{\"sorter\": \"$1\", \"setting\": \"$2\", \"failed\": $c}" > $O/failed.json; echo "FAILED $1 $2 $3 exit $c: $(grep -v '^ *$' $L/$3.$1_$2.log | tail -1 | cut -c1-250)"; fi
