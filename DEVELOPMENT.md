@@ -65,7 +65,7 @@ The two versions were compared on five simulated tuning recordings of 150 units 
 
 A test on SpikeForest recordings showed that 0.2.0a1 stopped with an error when a recording had few spikes. All benchmark and tuning recordings until then had many. The error was in the step that learns spike shapes for detection.
 
-The fix was developed on simulated quiet recordings only. Removing the error alone was not enough: in simulations with two units, the program then found either no units or up to 70 false ones. With the final version, eight simulated quiet recordings gave exactly their true units, two recordings of noise gave no units, and a five-second recording with 30 spikes gave no units, because a unit needs at least 40 spikes. These simulations have white noise and well-isolated units, so real recordings are harder.
+The fix was developed on simulated quiet recordings only. Removing the error alone was not enough: in simulations with two units, the program then found either no units or up to 70 false ones. With the final version, nine simulated quiet recordings gave exactly their true units, two recordings of noise gave no units, and a five-second recording with 30 spikes gave no units, because a unit needs at least 40 spikes. These simulations have white noise and well-isolated units, so real recordings are harder.
 
 The failed SpikeForest runs count as failures of 0.2.0a1. Results of the fixed version are reported separately, because the failures on these recordings led to the fix.
 
