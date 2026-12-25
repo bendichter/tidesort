@@ -1,19 +1,22 @@
-"""check_resume.py <dir> <scratch> <whole|cut>: a run stopped during round 4 and continued must equal an uninterrupted one (run both, then `compare`)"""
-import os, sys, numpy as np
-sys.path.insert(0, "."); sys.path.insert(0, "bench")
+"""check_resume.py <dir> <saved output of a whole run> <scratch> [saves]...: a run with features forced to disk, killed right after the given numbers of saves
+and continued each time, must equal the uninterrupted run"""
+import os, shutil, subprocess, sys
+import numpy as np
+sys.path.insert(0, ".")
 if __name__ == "__main__":
-    d, o, m = sys.argv[1:4]
-    if m == "compare":
-        a, b = ([np.load(f"{o}/{k}/{f}.npy") for f in ("spike_times", "spike_clusters")] for k in ("whole", "cut")); same = all(np.array_equal(x, y) for x, y in zip(a, b)); print("identical" if same else "DIFFERENT", len(a[0]), len(b[0]), "units", len(np.unique(a[1])), len(np.unique(b[1]))); sys.exit(not same)
-    from tidesort.preprocess import Recording
-    from tidesort.sort import Sorter
-    g = np.load(d + "/gt.npz")["geom"]; new = lambda: Sorter(Recording(d + "/data.bin", g, n_file_channels=len(g))); n = []; c = o + "/cut.ckpt"
-    if m == "cut":
-        def stop(*a):
-            n.append(1)
-            if len(n) == 4: raise KeyboardInterrupt
-        try: new().run(o + "/cut", checkpoint=c, evaluate=stop)
-        except KeyboardInterrupt: print("stopped in round", len(n) - 1, flush=True)
-        assert os.path.exists(c)
-        new().run(o + "/cut", checkpoint=c)
-    else: new().run(o + "/whole")
+    d, old, o = sys.argv[1:4]; os.makedirs(o, exist_ok=True); c = o + "/cut.ckpt"
+    if os.environ.get("STOP_AFTER"):
+        from tidesort import match as Ma
+        from tidesort.preprocess import Recording
+        from tidesort.sort import Sorter
+        k = int(os.environ["STOP_AFTER"]); run = Ma.Matcher.run; save = Sorter.save_state; n = []; Ma.Matcher.run = lambda self, *a, **q: run(self, *a, **{**q, "limit": 1e6})
+        def counted(self, *a, **q):
+            save(self, *a, **q); n.append(1)
+            if len(n) == k: print("killed after save", k, "round", a[1], "stage", (a[2] if len(a) > 2 and a[2] else {}).get("stage", "round finished"), flush=True); os._exit(9)
+        Sorter.save_state = counted; g = np.load(d + "/gt.npz")["geom"]; Sorter(Recording(d + "/data.bin", g, n_file_channels=len(g))).run(o + "/cut", checkpoint=c); sys.exit()
+    if os.path.exists(c): os.remove(c)
+    for k in sys.argv[4:] + ["1000000"]:
+        log = f"{o}/part_{k}.log"  # a file: worker processes of the killed run would keep a pipe open
+        with open(log, "w") as f: r = subprocess.run([sys.executable, *sys.argv[:4]], env=dict(os.environ, STOP_AFTER=k), stdout=f, stderr=f)
+        t = open(log).read(); print("\n".join(l for l in t.splitlines() if "killed" in l or "continuing" in l) if r.returncode in (0, 9) else t[-1500:], flush=True)
+    ok = {f: np.array_equal(np.load(f"{d}/{old}/{f}.npy"), np.load(f"{o}/cut/{f}.npy")) for f in ("spike_times", "spike_clusters", "amplitudes", "scores")}; print(d.split("/")[-1], "identical:", ok); sys.exit(not all(ok.values()))

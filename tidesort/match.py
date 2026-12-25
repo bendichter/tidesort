@@ -1,5 +1,5 @@
 """Exact greedy matching pursuit in a shared temporal basis, with per-chunk displaced templates."""
-import heapq
+import heapq, os
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch
@@ -140,23 +140,32 @@ def subtract(X, st, cl, am, V, chans, nt):
 
 
 class Spilled:
-    """Spike features kept in a file: indexing with integers reads rows, indexing with a mask gives a smaller view of the same file."""
+    """Spike features kept in a file: indexing with integers reads rows, indexing with a mask gives a smaller view of the same file.
+    Changed rows are appended and never overwritten, so views (and saved states) made earlier stay valid."""
 
-    def __init__(self, path, shape, dtype, rows=None):
-        self.path, self.dtype = path, np.dtype(dtype); self.x = np.memmap(path, dtype, "r+", shape=shape); self.rows = np.arange(shape[0]) if rows is None else rows; self.shape = (len(self.rows),) + tuple(shape[1:])
+    def __init__(self, path, shape, dtype): self._open(path, np.dtype(dtype), tuple(shape[1:]), np.arange(shape[0]))
+
+    def _open(self, path, dtype, row, rows): self.path, self.dtype, self.row, self.rows = path, dtype, row, rows; self.shape = (len(rows),) + row; self.x = np.memmap(path, dtype, "r", shape=(os.path.getsize(path) // self._bytes(),) + row)
+
+    def _bytes(self): return int(np.prod(self.row)) * self.dtype.itemsize
+
+    def __getstate__(self): return dict(path=self.path, dtype=self.dtype, row=self.row, rows=self.rows)
+
+    def __setstate__(self, d): self._open(**d)
 
     def __len__(self): return len(self.rows)
 
     def __getitem__(self, j):
-        j = np.asarray(j)
-        if j.dtype == bool: return self.view(j)
-        return np.asarray(self.x[self.rows[j]])
+        j = np.asarray(j); return self.view(j) if j.dtype == bool else np.asarray(self.x[self.rows[j]])
 
-    def __setitem__(self, j, v): self.x[self.rows[j]] = v
+    def __setitem__(self, j, v):
+        n = len(self.rows[j]); a = os.path.getsize(self.path) // self._bytes()
+        with open(self.path, "r+b") as f: f.truncate(a * self._bytes()); f.seek(0, 2); np.broadcast_to(np.asarray(v, self.dtype), (n,) + self.row).tofile(f)  # a stopped run can leave part of a row at the end
+        rows = self.rows.copy(); rows[j] = np.arange(a, a + n); self._open(self.path, self.dtype, self.row, rows)
 
     def view(self, j):
         """The rows j (mask or integers), in that order, without reading them."""
-        y = Spilled.__new__(Spilled); y.path, y.dtype, y.x, y.rows = self.path, self.dtype, self.x, self.rows[j]; y.shape = (len(y.rows),) + self.shape[1:]; return y
+        y = Spilled.__new__(Spilled); y._open(self.path, self.dtype, self.row, self.rows[j]); return y
 
 
 class Matcher:

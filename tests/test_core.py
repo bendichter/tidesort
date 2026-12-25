@@ -120,4 +120,5 @@ def test_spilled_features(tmp_path):
     assert np.array_equal(s[j], x[j]) and s.shape == x.shape
     i = np.array([9, 0, 30]); assert np.array_equal(s.view(i)[np.arange(3)], x[i])
     v = s[k]; y = x[k]; assert len(v) == k.sum() and np.array_equal(v[np.array([5, 1])], y[[5, 1]])
-    v[np.array([2, 9])] = 1.0; y[[2, 9]] = 1.0; assert np.array_equal(v[np.arange(len(v))], y)
+    import pickle; old = pickle.dumps(s); open(tmp_path / "f", "ab").write(b"abc")  # a saved state, then an interrupted append
+    v[np.array([2, 9])] = 1.0; assert np.array_equal(pickle.loads(old)[np.arange(50)], x); y[[2, 9]] = 1.0; assert np.array_equal(v[np.arange(len(v))], y)

@@ -40,7 +40,7 @@ class Sorter:
     def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
         self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
-        self.spill = None  # file for the features of very long recordings (set by run)
+        self.mid = None; self.spill = None  # file for the features of very long recordings (set by run)
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
     def log(self, *a): self._log(f"[{time.time() - self.t0:6.1f}s]", *a, flush=True) if self._log is print else self._log(*a)
@@ -276,16 +276,16 @@ class Sorter:
 
     motion_kw = dict(bin_s=0.2, sd=0.5)
 
-    SKIP = ("rec", "_log", "spill", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
+    SKIP = ("rec", "_log", "spill", "mid", "pairs", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
 
-    def save_state(self, path, it):
+    def save_state(self, path, it, mid=None):
         """Everything the next round needs, so that a stopped run can continue (the file is only ever read back by this program)."""
-        with open(path + ".tmp", "wb") as f: pickle.dump(dict(it=it, elapsed=time.time() - self.t0, state={k: v for k, v in self.__dict__.items() if k not in self.SKIP}), f)
+        with open(path + ".tmp", "wb") as f: pickle.dump(dict(it=it, mid=mid, elapsed=time.time() - self.t0, state={k: v for k, v in self.__dict__.items() if k not in self.SKIP}), f, protocol=5)
         os.replace(path + ".tmp", path)
 
     def load_state(self, path):
         with open(path, "rb") as f: d = pickle.load(f)
-        self.__dict__.update(d["state"]); self.t0 = time.time() - d["elapsed"]; self.F = None; self.log("continuing after round", d["it"]); return d["it"] + 1
+        self.__dict__.update(d["state"]); self.t0 = time.time() - d["elapsed"]; self.F = None; self.mid = d.get("mid"); self.log("continuing", f"in round {d['it']}, stage {self.mid['stage']}" if self.mid else f"after round {d['it']}"); return d["it"] if self.mid else d["it"] + 1
 
     def start(self, cache=None):
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))
@@ -295,17 +295,22 @@ class Sorter:
         """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
         skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
         if out: self.spill = out + ".features.tmp"
-        first = self.load_state(checkpoint) if checkpoint and os.path.exists(checkpoint) else 0
-        if not first: self.start(cache)
+        first = 0
+        if checkpoint and os.path.exists(checkpoint): first = self.load_state(checkpoint)
+        else: self.start(cache)
         for it in range(first, iters):
-            sub = some if it < iters - 2 else None; last = it == iters - 1; r = self.match(features=not last, chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "" if last else "resid %.3f" % (float(np.median(r["R"])) / self.TT[0, 0].size))
-            if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
-            else: self.refit(r)
-            if evaluate: evaluate(r["st"], r["cl"])
-            if it == iters - 1: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); self.log("  final prune", d, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
-            d = self.prune(r); s = self.split(r); m = [self.merge(r)]
-            while m[-1] and len(m) < 6: m.append(self.merge(r))
-            d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
+            sub = some if it < iters - 2 else None; last = it == iters - 1; mid, self.mid = self.mid, None
+            if mid is None:
+                r = self.match(features=not last, chunks=sub); self.log(f"it {it} matched", len(r["st"]), "units", len(self.TT), "" if last else "resid %.3f" % (float(np.median(r["R"])) / self.TT[0, 0].size)); mid = dict(stage="matched", r=r)
+                if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
+                else: self.refit(r)
+                if evaluate: evaluate(r["st"], r["cl"])
+                if last: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); self.log("  final prune", d, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
+            r = mid["r"]; save = (lambda: self.save_state(checkpoint, it, mid)) if checkpoint and isinstance(r["F"], Spilled) else lambda: None  # long rounds are saved step by step
+            if mid["stage"] == "matched": save(); mid["d"] = self.prune(r); mid["s"] = self.split(r); mid["m"] = []; mid["stage"] = "split"; self.log("  split"); save()
+            m = mid["m"]
+            while len(m) < 6 and (not m or m[-1]): m.append(self.merge(r)); self.log("  merge pass", len(m)); save()
+            d, s = mid["d"], mid["s"]; d += self.prune(r); mv = self.refine_motion(r, **self.motion_kw) if it >= 1 else 0; nd = self.discover(r, chunks=sub) if it < iters - 2 else 0; self.log(f"  pruned {d} split {s} merged {m} moved {mv} discovered {nd} -> {len(self.TT)}")
             if checkpoint: self.save_state(checkpoint, it)
         self.r = r
         if self.spill and os.path.exists(self.spill): os.remove(self.spill)
