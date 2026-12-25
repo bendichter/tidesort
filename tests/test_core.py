@@ -56,6 +56,13 @@ def test_valley_separates_two_units_but_not_one():
         assert Cl.valley(rng.standard_normal(n))[0] < 0.1; assert Cl.valley(np.r_[rng.standard_normal(n), rng.standard_normal(n) + 6])[0] > 0.6
 
 
+def test_leiden_recovers_separate_groups_and_is_repeatable():
+    rng = np.random.default_rng(4); y = np.repeat(np.arange(4), 300); X = (rng.standard_normal((1200, 6)) + 12 * np.eye(6)[y]).astype("f4"); nn = Cl.neighbors(X, device="cpu")
+    assert nn.shape == (1200, 15) and (y[nn] == y[:, None]).all() and (nn != np.arange(1200)[:, None]).all()
+    lab = Cl.leiden_labels(nn, seed=3); assert np.array_equal(lab, Cl.leiden_labels(nn, seed=3))
+    assert len(lab) == 1200 and all(len(np.unique(y[lab == k])) == 1 for k in np.unique(lab))  # groups may be divided at this resolution, never mixed
+
+
 def test_refractory_ratio():
     rng = np.random.default_rng(0); t = np.cumsum(90 + rng.exponential(1500, 40000)).astype("i8"); a, b = t[::2], t[1::2]; assert Cl.refractory(a, b)[0] < 0.1
     c = np.sort(rng.integers(0, t[-1], 20000)); q, x = Cl.refractory(a, c); assert 0.8 < q < 1.2 and x > 50

@@ -72,7 +72,7 @@ class Sorter:
             if len(idx) < 100: continue
             if len(idx) > max_n: idx = np.sort(self.rng.choice(idx, max_n, False))
             X, _ = self.register(idx, d[idx], np.array([g[:, 0].mean(), c])); X = X[:, :24].reshape(len(idx), -1); X -= X.mean(0); u, V = np.linalg.eigh(X.T @ X); X = X @ V[:, ::-1][:, :dims]
-            jobs.append((idx, zr[idx], (c - spacing / 2, c + spacing / 2), X, Cl.leiden(X, device=self.rec.dev)))
+            jobs.append((idx, zr[idx], (c - spacing / 2, c + spacing / 2), X, Cl.neighbors(X, device=self.rec.dev)))
         self.log("windows", len(jobs)); labs = Parallel(12)(delayed(_window_job)(j[3], j[1], j[2], j[4], self.seed, res) for j in jobs); S = []
         for (idx, z, (a, b), X, _), lab in zip(jobs, labs):
             for k in range(lab.max() + 1):

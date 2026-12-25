@@ -8,9 +8,9 @@ version = "0.1.0"
 description = "Drift-aware spike sorter for high-density probes (research prototype, written by an AI model)"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "GPL-3.0-or-later"
+license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["numpy", "scipy", "torch", "numba", "joblib", "scikit-learn", "igraph", "leidenalg"]
+dependencies = ["numpy", "scipy", "torch", "numba", "joblib", "scikit-learn", "graspologic-native>=1.3"]
 
 [project.optional-dependencies]
 bench = ["spikeinterface", "MEArec", "h5py"]

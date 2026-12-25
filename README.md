@@ -117,4 +117,4 @@ The shell scripts read the location of the data from `BENCH_DATA`, the Kilosort4
 
 ## License
 
-tidesort is released under the GNU General Public License, version 3 or later. It depends on `igraph` and `leidenalg`, which use the GPL as well.
+tidesort is released under the MIT License. Version 1 (tags `v1` and `v1-fast`) was released under the GNU General Public License, version 3 or later, and depended on `igraph` and `leidenalg`, which use the GPL. Later versions use `graspologic-native` for clustering, which has an MIT license.
