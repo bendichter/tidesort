@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0a2 (unreleased)
+## 0.2.0a2 (2026-12-25)
 
 - Recordings with few spikes no longer stop the program with "need at least one array to concatenate". The spike shapes used for detection are now learned from more of the recording, and from fewer spikes. Standard shapes are used when there are almost no spikes.
 - Recordings with few negative-going spikes and many positive-going ones were sorted with positive-going shapes only. Negative-going shapes are now used as well.
