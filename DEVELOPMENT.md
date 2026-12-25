@@ -63,7 +63,7 @@ The two versions were compared on five simulated tuning recordings of 150 units 
 
 ## Known Gaps
 
-- There is no comparison with other recent sorters.
+- Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
 - There is no test on recordings without added or simulated ground truth, and no test by people who curate spike sorting.
 - The Kilosort4 baseline was Ben Dichter's fork at commit `d596b6a`, which has two commits for faster spike detection on top of MouseLand `0e07514`. The first version of these documents did not say so. The speed of stock Kilosort4 was not measured.
 - The Kilosort4 baseline had a rounding problem on the Apple GPU, found after the results were published. Kilosort4 learns its spike shapes from isolated peaks, and a few valid ones were left out. On a 1-minute tuning recording, the number of units found with and without the problem was the same (76 of 142 above 0.8 accuracy). The baseline has not been repeated with the fix yet.

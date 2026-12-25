@@ -52,22 +52,22 @@ The columns give the number of true units found, with the number scoring at leas
 
 ### MEArec recordings
 
-Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell gives the number of well-detected units, then the mean accuracy and the number of false-positive units in parentheses. Kilosort4 ran with one and with five drift blocks, and the better result is shown. The highest number of well-detected units in each row is in bold.
+Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell gives the number of well-detected units, then the mean accuracy and the number of false-positive units in parentheses. Kilosort4 ran with one and with five drift blocks, and the better result is shown. Lupin ran with and without motion correction, and the better result is shown. The highest number of well-detected units in each row is in bold.
 
-| Drift | Noise (µV) | tidesort | DARTsort | Kilosort4 |
-|---|---|---|---|---|
-| None | 5 | 61 (0.97; 28) | **64** (0.99; 60) | 59 (0.95; 29) |
-| Zigzag | 5 | **60** (0.97; 48) | 34 (0.84; 106) | 28 (0.71; 112) |
-| Sudden steps | 5 | **63** (0.99; 43) | 15 (0.63; 57) | 14 (0.38; 83) |
-| None | 10 | **62** (0.97; 6) | **62** (0.97; 62) | 55 (0.87; 12) |
-| Zigzag | 10 | **59** (0.95; 27) | 47 (0.87; 41) | 41 (0.80; 52) |
-| Sudden steps | 10 | **61** (0.95; 27) | 35 (0.70; 58) | 34 (0.69; 48) |
-| None | 20 | 54 (0.84; 4) | **55** (0.88; 14) | 48 (0.75; 2) |
-| Zigzag | 20 | **53** (0.83; 4) | 43 (0.81; 16) | 36 (0.62; 6) |
-| Sudden steps | 20 | **56** (0.87; 23) | 29 (0.65; 34) | 28 (0.55; 15) |
-| **Total of 576** |  | **529** | 384 | 343 |
+| Drift | Noise (µV) | tidesort | DARTsort | Lupin | Kilosort4 |
+|---|---|---|---|---|---|
+| None | 5 | 61 (0.97; 28) | **64** (0.99; 60) | 56 (0.90; 18) | 59 (0.95; 29) |
+| Zigzag | 5 | **60** (0.97; 48) | 34 (0.84; 106) | 49 (0.90; 37) | 28 (0.71; 112) |
+| Sudden steps | 5 | **63** (0.99; 43) | 15 (0.63; 57) | 44 (0.81; 26) | 14 (0.38; 83) |
+| None | 10 | **62** (0.97; 6) | **62** (0.97; 62) | 60 (0.96; 5) | 55 (0.87; 12) |
+| Zigzag | 10 | **59** (0.95; 27) | 47 (0.87; 41) | 51 (0.92; 15) | 41 (0.80; 52) |
+| Sudden steps | 10 | **61** (0.95; 27) | 35 (0.70; 58) | 52 (0.88; 22) | 34 (0.69; 48) |
+| None | 20 | 54 (0.84; 4) | **55** (0.88; 14) | 52 (0.85; 1) | 48 (0.75; 2) |
+| Zigzag | 20 | **53** (0.83; 4) | 43 (0.81; 16) | 46 (0.82; 3) | 36 (0.62; 6) |
+| Sudden steps | 20 | **56** (0.87; 23) | 29 (0.65; 34) | 46 (0.78; 10) | 28 (0.55; 15) |
+| **Total of 576** |  | **529** | 384 | 456 | 343 |
 
-DARTsort is equal or slightly better when the probe does not move. tidesort leaves more false-positive units on drifting recordings than on most static ones.
+DARTsort is equal or slightly better when the probe does not move. Lupin is the closest to tidesort when the probe moves. tidesort leaves more false-positive units on drifting recordings than on most static ones.
 
 ### Speed
 
@@ -87,6 +87,7 @@ On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on 
 - **The Kilosort4 baseline was not the stock version.** It was [commit `d596b6a`](https://github.com/bendichter/Kilosort/commit/d596b6a) of Ben Dichter's fork, which is two commits ahead of [MouseLand `0e07514`](https://github.com/MouseLand/Kilosort/commit/0e07514). Those commits compute one maximum in spike detection faster and are written to give the same result. `bench/run_ks4.py` also replaces some functions while Kilosort4 runs, so that it works on an Apple GPU. Stock Kilosort4 was not timed.
 - Kilosort4 and DARTsort ran on an Apple GPU or CPU, which neither project tests as its main platform. Kilosort4 reproduced its published medium-drift score (553 units here, 553 in its tutorial, 555 in its paper).
 - DARTsort 0.5.35 is described by its authors as not ready for production. It ran on the MEArec recordings only, because it was too slow here for the full-length recordings.
+- Lupin was added after the other results were known, using SpikeInterface at commit `3abd0b7`. It has not been run on the published recordings yet. Ben Dichter is a coauthor of Lupin.
 - The DARTsort preprint gives only the lowest MEArec noise level (5 µV). The other two levels (10 and 20 µV) are choices made here, so these results cannot be compared with the numbers in the preprint.
 - "False good" units have a clean refractory period but match no true unit. They cannot be counted on hybrid recordings, where most units are real neurons without ground truth.
 
