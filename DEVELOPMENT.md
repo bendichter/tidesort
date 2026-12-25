@@ -59,7 +59,7 @@ Version 1 depended on `leidenalg` and `igraph`, which use the GPL, and was relea
 - Clustering was moved to `graspologic-native`, which has an MIT license. On 13 windows of real spikes it reached nearly the same modularity (0.5100, compared with 0.5107) and was about four times faster.
 - The source was compared with the Kilosort4 and DARTsort sources, token by token, because both are cited as sources of ideas and Kilosort4 uses the GPL. The only matches were short generic fragments, such as lists of strings.
 
-The two versions were compared on complete tuning recordings before the change was accepted.
+The two versions were compared on five simulated tuning recordings of 150 units each. The new version found 722 of the 750 units, and the old version found 724. A comparison on two sections of the KS042 hybrid is not finished. The test recordings have not been sorted again with the new version, so the results in the README are for version 1.
 
 ## Known Gaps
 
@@ -68,6 +68,13 @@ The two versions were compared on complete tuning recordings before the change w
 - The Kilosort4 baseline was Ben Dichter's fork at commit `d596b6a`, which has two commits for faster spike detection on top of MouseLand `0e07514`. The first version of these documents did not say so. The speed of stock Kilosort4 was not measured.
 - The Kilosort4 baseline had a rounding problem on the Apple GPU, found after the results were published. Kilosort4 learns its spike shapes from isolated peaks, and a few valid ones were left out. On a 1-minute tuning recording, the number of units found with and without the problem was the same (76 of 142 above 0.8 accuracy). The baseline has not been repeated with the fix yet.
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
-- tidesort has only been run on Apple hardware. The code selects CUDA or the CPU when there is no Apple GPU, but neither has been tested on a full recording.
+- All benchmarks ran on Apple hardware. Automated tests sort a small simulated recording on the CPU, on Linux and macOS. CUDA has not been tested, and no full-length recording has been sorted on the CPU.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.
 - The code is dense and has few comments.
+
+## Releases
+
+1. Set the version in `pyproject.toml`, describe the changes in `CHANGELOG.md`, and wait for the tests on `main` to pass.
+2. Publish a GitHub release whose tag is `v` followed by the version, such as `v0.2.0a1`.
+
+The release starts `.github/workflows/publish.yml`, which runs the tests, builds the package and uploads it to PyPI. PyPI trusts that workflow directly, so no password or token is stored. Tags `v1` and `v1-fast` mark the code behind the published results and are not package versions.

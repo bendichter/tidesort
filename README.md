@@ -2,11 +2,11 @@
 
 A drift-aware spike sorter for high-density probes, benchmarked against Kilosort4 and DARTsort.
 
-> **An AI model wrote this software.** Claude, made by Anthropic, designed the method, wrote the code and ran the benchmarks, starting from a one-sentence request. The code has not been through human review. [DEVELOPMENT.md](DEVELOPMENT.md) describes how it was made, what it was tuned on and what has not been checked.
+> **An AI model wrote this software.** Claude, made by Anthropic, designed the method, wrote the code and ran the benchmarks, starting from a one-sentence request. The code has not been through human review. [DEVELOPMENT.md](https://github.com/bendichter/tidesort/blob/main/DEVELOPMENT.md) describes how it was made, what it was tuned on and what has not been checked.
 
 ## Status
 
-This is a research prototype. It has been tested on simulated and hybrid recordings only, and only on one Apple computer. Do not rely on it for scientific conclusions without checking its output.
+This is a research prototype. It has been tested on simulated and hybrid recordings only, and all of its benchmarks ran on one Apple computer. Do not rely on it for scientific conclusions without checking its output.
 
 ## Installation
 
@@ -14,7 +14,7 @@ This is a research prototype. It has been tested on simulated and hybrid recordi
 pip install git+https://github.com/bendichter/tidesort
 ```
 
-Python 3.11 or later is required.
+Python 3.11 or later is required. Automated tests run on Linux and macOS, on the CPU. NVIDIA GPUs are selected when present but have not been tested.
 
 ## Method
 
@@ -26,11 +26,13 @@ Python 3.11 or later is required.
 
 Each template is a smooth function of probe displacement (a Gaussian process), so the raw data are never interpolated. Matching is greedy with exact subtraction of overlapping spikes.
 
-[ALGORITHM.md](ALGORITHM.md) describes each step and compares the design with Kilosort4 and Lupin.
+[ALGORITHM.md](https://github.com/bendichter/tidesort/blob/main/ALGORITHM.md) describes each step and compares the design with Kilosort4 and Lupin.
 
 ## Results
 
-The scores behind these tables, including the score of every true unit, are in [`results/`](results).
+These results are for version 1 (tag `v1`), which used a different clustering library. The current version finds about as many units on the tuning recordings ([details](https://github.com/bendichter/tidesort/blob/main/DEVELOPMENT.md#license-change)), but it has not been run on the test recordings yet.
+
+The scores behind these tables, including the score of every true unit, are in [`results/`](https://github.com/bendichter/tidesort/tree/main/results).
 
 ### Published Kilosort4 recordings
 
