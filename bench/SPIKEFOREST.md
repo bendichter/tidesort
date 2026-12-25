@@ -26,10 +26,14 @@ Each sorter is given the sampling rate and the channel positions. With fewer tha
 
 ## Scores
 
-- SpikeInterface compares each sorting with the ground truth, with a tolerance of 0.4 ms. The score is accuracy: matches / (matches + misses + false spikes).
+- SpikeInterface compares each sorting with the ground truth, with a tolerance of 0.4 ms. The score is accuracy: matches / (matches + misses + false spikes). The score of a true unit is its accuracy with the sorted unit that fits it best.
 - **Paired recordings:** the accuracy for the paired neuron, the number of neurons with an accuracy of at least 0.8, and the mean accuracy.
 - **Hybrids:** the number of units with an accuracy of at least 0.8, among units with a signal-to-noise ratio of at least 8, which is the usual SpikeForest cutoff. The ratio is calculated by `spikeforest_prepare.py`.
 - False units are not counted, because these recordings contain real neurons without ground truth.
 - A run that fails or takes more than 60 minutes counts as an accuracy of 0 and is listed.
 
 Every recording that is sorted is reported. If a fault in tidesort is found and fixed because of these recordings, the results of the original version stay in the report, and these recordings no longer count as a test for the fixed version.
+
+## Changes to These Rules
+
+- **2026-12-25, after early scores of 37 recordings were seen.** The first version of the scoring script used a SpikeInterface function that reports every accuracy below 0.5 as 0. The script now uses the accuracy itself. This changes the mean accuracies of all sorters, and none of the counts at 0.8.
