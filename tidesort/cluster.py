@@ -103,14 +103,17 @@ def split_unit(E, st, rng, max_n=12000, min_n=40, k=8, thr=0.3):
     return lab
 
 
-def leiden(X, k=15, res=2.0, device=None, seed=0):
-    import igraph as ig, leidenalg as la, torch
+def neighbors(X, k=15, device=None):
+    """Indices (n, k) of the k nearest rows of X for each row, by exact search."""
+    import torch
     x = torch.tensor(X, device=device); x2 = (x ** 2).sum(1); ix = []
     for a in range(0, len(x), 4096): ix.append((x2[a:a + 4096, None] + x2[None] - 2 * x[a:a + 4096] @ x.T).topk(k + 1, largest=False).indices[:, 1:].cpu())
     return torch.cat(ix).numpy()
 
 
 def leiden_labels(nn, res=2.0, seed=0):
-    import igraph as ig, leidenalg as la
+    """Leiden clustering (modularity) of the symmetric nearest-neighbor graph; mutual neighbors count twice."""
+    from graspologic_native import leiden
     n, k = nn.shape; s = np.repeat(np.arange(n), k); t = nn.ravel(); a, b = np.minimum(s, t), np.maximum(s, t); key, c = np.unique(a.astype("i8") * n + b, return_counts=True)
-    g = ig.Graph(n=n, edges=np.c_[key // n, key % n]); return np.array(la.find_partition(g, la.RBConfigurationVertexPartition, weights=c.astype(float).tolist(), resolution_parameter=res, seed=seed, n_iterations=2).membership)
+    _, lab = leiden([(str(i), str(j), float(w)) for i, j, w in zip((key // n).tolist(), (key % n).tolist(), c.tolist())], resolution=res, iterations=2, seed=seed)
+    return np.array([lab[str(i)] for i in range(n)])
