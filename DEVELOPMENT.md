@@ -56,6 +56,7 @@ No setting was changed after a test score was seen, and every test recording tha
 
 - There is no comparison with other recent sorters.
 - There is no test on recordings without added or simulated ground truth, and no test by people who curate spike sorting.
+- The Kilosort4 baseline was Ben Dichter's fork at commit `d596b6a`, which has two commits for faster spike detection on top of MouseLand `0e07514`. The first version of these documents did not say so. The speed of stock Kilosort4 was not measured.
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
 - tidesort has only been run on Apple hardware. The code selects CUDA or the CPU when there is no Apple GPU, but neither has been tested on a full recording.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.

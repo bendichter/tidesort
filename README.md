@@ -67,7 +67,7 @@ DARTsort is equal or slightly better when the probe does not move. tidesort leav
 
 ### Speed
 
-On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on the same Mac (M5 Max, 64 GB), tidesort took 78 minutes and Kilosort4 took 52 minutes. tidesort found 90 of 100 units. Kilosort4 found 83 in this run and 84 in an earlier one. KS042 was used for tuning, so that score is not a test result. The other runs shared the machine, so their times are not comparable. The densest recording, NYU-37, took tidesort 6.7 hours, partly with slower code.
+On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on the same Mac (M5 Max, 64 GB), tidesort took 78 minutes and Kilosort4 took 52 minutes. This Kilosort4 was a modified version with faster spike detection (see [Limits](#limits)). tidesort found 90 of 100 units. Kilosort4 found 83 in this run and 84 in an earlier one. KS042 was used for tuning, so that score is not a test result. The other runs shared the machine, so their times are not comparable. The densest recording, NYU-37, took tidesort 6.7 hours, partly with slower code.
 
 ## Test Protocol
 
@@ -80,6 +80,7 @@ On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on 
 
 ## Limits
 
+- **The Kilosort4 baseline was not the stock version.** It was [commit `d596b6a`](https://github.com/bendichter/Kilosort/commit/d596b6a) of Ben Dichter's fork, which is two commits ahead of [MouseLand `0e07514`](https://github.com/MouseLand/Kilosort/commit/0e07514). Those commits compute one maximum in spike detection faster and are written to give the same result. `bench/run_ks4.py` also replaces some functions while Kilosort4 runs, so that it works on an Apple GPU. Stock Kilosort4 was not timed.
 - Kilosort4 and DARTsort ran on an Apple GPU or CPU, which neither project tests as its main platform. Kilosort4 reproduced its published medium-drift score (553 units here, 553 in its tutorial, 555 in its paper).
 - DARTsort 0.5.35 is described by its authors as not ready for production. It ran on the MEArec recordings only, because it was too slow here for the full-length recordings.
 - The DARTsort preprint gives only the lowest MEArec noise level (5 µV). The other two levels (10 and 20 µV) are choices made here, so these results cannot be compared with the numbers in the preprint.
