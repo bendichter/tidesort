@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.2.0a1 (not released yet)
+## 0.2.0a1 (2026-12-25)
 
-This would be the first version on PyPI. It is an alpha version, and its benchmark results on the test recordings are not available yet.
+This is the first version on PyPI. It is an alpha version, and its benchmark results on the test recordings are not available yet.
 
 - The license changed from the GPL to the MIT License.
 - Clustering uses `graspologic-native` in place of `leidenalg` and `igraph`.

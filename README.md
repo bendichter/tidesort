@@ -11,7 +11,7 @@ This is a research prototype. It has been tested on simulated and hybrid recordi
 ## Installation
 
 ```
-pip install git+https://github.com/bendichter/tidesort
+pip install tidesort
 ```
 
 Python 3.11 or later is required. Automated tests run on Linux and macOS, on the CPU. NVIDIA GPUs are selected when present but have not been tested.
