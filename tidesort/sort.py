@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from joblib import Parallel, delayed
 from . import cluster as Cl, detect as Dt, motion as Mo, templates as Tp
-from .match import Matcher, subtract
+from .match import Matcher, Spilled, subtract
 from .preprocess import Recording
 
 BINS = np.arange(-40, 41, 2.0); GRID = np.arange(-40, 40.5, 1.0)
@@ -16,6 +16,24 @@ def _kern(a, b, ls=20.0): return np.exp(-((a[:, None] - b[None]) ** 2).sum(-1) /
 
 def _window_job(X, z, core, nn, seed, res):
     lab = Cl.leiden_labels(nn, res=res, seed=seed); return Cl.merge_unimodal(X, lab, rng=np.random.default_rng(seed), local=2)
+
+
+def _pair_job(ks, TG, ch, z, nrg, occ, n, SH, max_d, nc):
+    """Candidate merges (distance, k, j, shift, shape similarity, close, size) of each unit k in ks with later units. TG: templates (K, displacements, L, P)."""
+    K = len(TG); c0 = TG.shape[1] // 2; res = []
+    for k in ks:
+        out = []; inv = np.full(nc, -1); inv[ch[k]] = np.arange(ch.shape[1])
+        for j in k + 1 + np.flatnonzero((np.abs(z[k] - z[k + 1:]) <= 220) & (n[k + 1:] > 0)) if n[k] else ():
+            j = int(j); m = inv[ch[j]]; b = np.flatnonzero(m >= 0); a = m[b]
+            if len(a) < 8: continue
+            Tk, Tj = TG[k][:, a], TG[j][:, b]; ek, ej = (Tk ** 2).sum((1, 2)), (Tj ** 2).sum((1, 2))
+            if min(ek[c0] / nrg[k][c0] ** 2, ej[c0] / nrg[j][c0] ** 2) < 0.5: continue  # what they share is only a small part of one of them
+            ek, ej = ek + 1e-6, ej + 1e-6; Hg = np.einsum("glp,glq->gpq", Tj, Tk); w = np.sqrt(occ[k] * occ[j]); w = w / w.sum(); H = np.einsum("g,gpq->pq", w, Hg); nk, nj = (w * ek).sum(), (w * ej).sum(); nm = np.sqrt(min(nk, nj)); mx = max(max_d, 0.42 * nm)  # compare where both were observed
+            D = {q: nk + nj - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get); close = D[q] < mx ** 2
+            co = {u: ((Hg * SH[u]).sum((1, 2)) / np.sqrt(ek * ej)).max() for u in SH}; qc = max(co, key=co.get)  # shape similarity where the pair agrees best (insensitive to shrinkage of extrapolated templates)
+            if close or co[qc] > 0.8: q = q if close else qc; out.append((np.sqrt(max(D[q], 0)), k, j, q, co[qc], close, nm))
+        res.append((k, out))
+    return res
 
 
 class Sorter:
@@ -130,19 +148,11 @@ class Sorter:
             w = np.zeros_like(W); w[:, max(0, q):nt + min(0, q)] = W[:, max(0, -q):nt - max(0, q)]; SH[q] = (w @ W.T).astype("f4")
         z = self.rec.geom[self.pk]; nrg = np.sqrt((self.TT[:, gs] ** 2).sum((2, 3))) + 1e-6
         occ = np.bincount(r["cl"].astype("i8") * len(gs) + np.abs(r["d"][:, None] - g[gs][None]).argmin(1), minlength=K * len(gs)).reshape(K, -1) if len(r["cl"]) < 2e6 else np.stack([np.bincount(np.abs(r["d"][o[e[k]:e[k + 1]]][:20000, None] - g[gs][None]).argmin(1), minlength=len(gs)) for k in range(K)]); occ = occ / np.maximum(occ.sum(1, keepdims=True), 1) + 1e-3
-        def dist(k):
-            out = []
-            for j in range(k + 1, K):
-                if abs(z[k, 1] - z[j, 1]) > 220 or not self.n[k] or not self.n[j]: continue
-                a, b = self._common(k, j)
-                if len(a) < 8: continue
-                Tk, Tj = self.TT[k][gs][:, a], self.TT[j][gs][:, b]; ek, ej = (Tk ** 2).sum((1, 2)), (Tj ** 2).sum((1, 2)); c0 = len(gs) // 2
-                if min(ek[c0] / nrg[k][c0] ** 2, ej[c0] / nrg[j][c0] ** 2) < 0.5: continue  # what they share is only a small part of one of them
-                ek, ej = ek + 1e-6, ej + 1e-6; Hg = np.einsum("glp,glq->gpq", Tj, Tk); w = np.sqrt(occ[k] * occ[j]); w = w / w.sum(); H = np.einsum("g,gpq->pq", w, Hg); nk, nj = (w * ek).sum(), (w * ej).sum(); nm = np.sqrt(min(nk, nj)); mx = max(max_d, 0.42 * nm)  # compare where both were observed
-                D = {q: nk + nj - 2 * (SH[q] * H).sum() for q in SH}; q = min(D, key=D.get); close = D[q] < mx ** 2
-                co = {u: ((Hg * SH[u]).sum((1, 2)) / np.sqrt(ek * ej)).max() for u in SH}; qc = max(co, key=co.get)  # shape similarity where the pair agrees best (insensitive to shrinkage of extrapolated templates)
-                if close or co[qc] > 0.8: q = q if close else qc; out.append((np.sqrt(max(D[q], 0)), k, j, q, co[qc], close, nm))
-            return out
+        pk = self.chans[self.pk]; TG = self.TT[:, gs]; args = (TG, pk, z[:, 1], nrg, occ, self.n, SH, max_d, self.rec.nc)
+        if K < 200: C = _pair_job(range(K), *args)
+        else:  # processes: thousands of small array operations per unit would keep threads waiting for each other
+            C = [c for x in Parallel(12)(delayed(_pair_job)(range(a, K, 96), *args) for a in range(96)) for c in x]
+        C = [p for _, x in sorted(C, key=lambda c: c[0]) for p in x]
         def test(p):
             D, k, j, q, co, close, nm = p; a, b = self._common(k, j); pr = []; sk, sj = o[e[k]:e[k + 1]], o[e[j]:e[j + 1]]; f = min(1, 8000 / max(len(sk), len(sj))); rg = np.random.default_rng(k * 7919 + j)
             for s, c, M in ((sk, a, None), (sj, b, SH[q])):
@@ -150,7 +160,7 @@ class Sorter:
                 Tk, Tj = self.TT[k][gi][:, a], self.TT[j][gi][:, b] @ SH[q]; w = Tk - Tj; F = r["F"][s][:, c].astype("f4"); F = F if M is None else F @ M
                 pr.append(((F - (Tk + Tj) / 2) * w).sum((1, 2)) / np.sqrt((w ** 2).sum((1, 2)) + 1e-9))
             v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q)); return D, k, j, q, v, rf, x, co, nm, close, self._time_overlap(r['st'][sk], r['st'][sj])
-        with ThreadPoolExecutor(12) as ex: T = list(ex.map(test, [p for x in ex.map(dist, range(K)) for p in x]))
+        with ThreadPoolExecutor(12) as ex: T = list(ex.map(test, C))
         self.pairs = T; used = np.zeros(K, bool); nm = 0
         part = {}  # best partner among pairs that are active at different times
         for t in T:
@@ -167,7 +177,7 @@ class Sorter:
                 F[:, a] = r["F"][s][:, b].astype("f4") @ SH[q]; r["F"][s] = F; r["st"][s] -= q; r["cl"][s] = k; used[k] = used[j] = True; nm += 1
         if nm:
             i = np.argsort(r["st"], kind="stable")
-            for q in list(r): r[q] = r[q][i]
+            for q in list(r): r[q] = r[q].view(i) if isinstance(r[q], Spilled) else r[q][i]
             self.refit(r); self.keep(r, self.n > 0)
         return nm
 

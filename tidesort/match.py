@@ -149,10 +149,14 @@ class Spilled:
 
     def __getitem__(self, j):
         j = np.asarray(j)
-        if j.dtype == bool: y = Spilled.__new__(Spilled); y.path, y.dtype, y.x, y.rows = self.path, self.dtype, self.x, self.rows[j]; y.shape = (len(y.rows),) + self.shape[1:]; return y
+        if j.dtype == bool: return self.view(j)
         return np.asarray(self.x[self.rows[j]])
 
     def __setitem__(self, j, v): self.x[self.rows[j]] = v
+
+    def view(self, j):
+        """The rows j (mask or integers), in that order, without reading them."""
+        y = Spilled.__new__(Spilled); y.path, y.dtype, y.x, y.rows = self.path, self.dtype, self.x, self.rows[j]; y.shape = (len(y.rows),) + self.shape[1:]; return y
 
 
 class Matcher:
