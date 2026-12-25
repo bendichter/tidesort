@@ -32,36 +32,36 @@ The scores behind these tables, including the score of every true unit, are in [
 
 ### Published Kilosort4 recordings
 
-The columns give the number of true units found, with the number scoring at least 0.9 in parentheses.
+The columns give the number of true units found, with the number scoring at least 0.9 in parentheses. The best result in each row is in bold: the most units found and the fewest false good units.
 
 | Recording | Units | tidesort found (≥0.9) | Kilosort4 found (≥0.9) | Only tidesort | Only Kilosort4 | False good, tidesort | False good, Kilosort4 |
 |---|---|---|---|---|---|---|---|
-| No drift | 600 | 592 (587) | 552 (509) | 40 | 0 | 57 | 68 |
-| Medium drift | 600 | 590 (583) | 553 (503) | 40 | 3 | 73 | 84 |
-| High drift | 600 | 590 (576) | 514 (448) | 78 | 2 | 60 | 128 |
-| Fast drift | 600 | 585 (573) | 534 (491) | 53 | 2 | 195 | 102 |
-| Step drift | 600 | 574 (562) | 460 (417) | 122 | 8 | 88 | 200 |
-| Step drift, NP2 | 600 | 586 (576) | 523 (474) | 63 | 0 | 48 | 93 |
-| Hybrid NYU-37 | 100 | 89 (80) | 74 (65) | 16 | 1 | n/a | n/a |
-| Hybrid ZFM-01936 | 100 | 93 (90) | 87 (78) | 6 | 0 | n/a | n/a |
-| **Total** | 3800 | **3699** | **3297** | 418 | 16 | | |
+| No drift | 600 | **592 (587)** | 552 (509) | 40 | 0 | **57** | 68 |
+| Medium drift | 600 | **590 (583)** | 553 (503) | 40 | 3 | **73** | 84 |
+| High drift | 600 | **590 (576)** | 514 (448) | 78 | 2 | **60** | 128 |
+| Fast drift | 600 | **585 (573)** | 534 (491) | 53 | 2 | 195 | **102** |
+| Step drift | 600 | **574 (562)** | 460 (417) | 122 | 8 | **88** | 200 |
+| Step drift, NP2 | 600 | **586 (576)** | 523 (474) | 63 | 0 | **48** | 93 |
+| Hybrid NYU-37 | 100 | **89 (80)** | 74 (65) | 16 | 1 | n/a | n/a |
+| Hybrid ZFM-01936 | 100 | **93 (90)** | 87 (78) | 6 | 0 | n/a | n/a |
+| **Total** | 3800 | **3699** | 3297 | 418 | 16 |  |  |
 
 ### MEArec recordings
 
-Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell gives the number of well-detected units, then the mean accuracy and the number of false-positive units in parentheses. Kilosort4 ran with one and with five drift blocks, and the better result is shown.
+Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell gives the number of well-detected units, then the mean accuracy and the number of false-positive units in parentheses. Kilosort4 ran with one and with five drift blocks, and the better result is shown. The highest number of well-detected units in each row is in bold.
 
 | Drift | Noise (µV) | tidesort | DARTsort | Kilosort4 |
 |---|---|---|---|---|
-| None | 5 | 61 (0.97; 28) | 64 (0.99; 60) | 59 (0.95; 29) |
-| Zigzag | 5 | 60 (0.97; 48) | 34 (0.84; 106) | 28 (0.71; 112) |
-| Sudden steps | 5 | 63 (0.99; 43) | 15 (0.63; 57) | 14 (0.38; 83) |
-| None | 10 | 62 (0.97; 6) | 62 (0.97; 62) | 55 (0.87; 12) |
-| Zigzag | 10 | 59 (0.95; 27) | 47 (0.87; 41) | 41 (0.80; 52) |
-| Sudden steps | 10 | 61 (0.95; 27) | 35 (0.70; 58) | 34 (0.69; 48) |
-| None | 20 | 54 (0.84; 4) | 55 (0.88; 14) | 48 (0.75; 2) |
-| Zigzag | 20 | 53 (0.83; 4) | 43 (0.81; 16) | 36 (0.62; 6) |
-| Sudden steps | 20 | 56 (0.87; 23) | 29 (0.65; 34) | 28 (0.55; 15) |
-| **Total of 576** | | **529** | **384** | **343** |
+| None | 5 | 61 (0.97; 28) | **64** (0.99; 60) | 59 (0.95; 29) |
+| Zigzag | 5 | **60** (0.97; 48) | 34 (0.84; 106) | 28 (0.71; 112) |
+| Sudden steps | 5 | **63** (0.99; 43) | 15 (0.63; 57) | 14 (0.38; 83) |
+| None | 10 | **62** (0.97; 6) | **62** (0.97; 62) | 55 (0.87; 12) |
+| Zigzag | 10 | **59** (0.95; 27) | 47 (0.87; 41) | 41 (0.80; 52) |
+| Sudden steps | 10 | **61** (0.95; 27) | 35 (0.70; 58) | 34 (0.69; 48) |
+| None | 20 | 54 (0.84; 4) | **55** (0.88; 14) | 48 (0.75; 2) |
+| Zigzag | 20 | **53** (0.83; 4) | 43 (0.81; 16) | 36 (0.62; 6) |
+| Sudden steps | 20 | **56** (0.87; 23) | 29 (0.65; 34) | 28 (0.55; 15) |
+| **Total of 576** |  | **529** | 384 | 343 |
 
 DARTsort is equal or slightly better when the probe does not move. tidesort leaves more false-positive units on drifting recordings than on most static ones.
 
