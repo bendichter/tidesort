@@ -1,6 +1,7 @@
 """Streaming preprocessing: high-pass, common reference, temporal + local spatial whitening estimated from quiet samples."""
 import numpy as np
 import torch
+from scipy.ndimage import label
 from scipy.signal import butter, sosfreqz
 
 
@@ -9,13 +10,26 @@ def pick_device():
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
+def artifacts(x, near, fs, high=15.0, low=3.0, ms=5.0):
+    """Mask (T, C) of artifacts in x (T, C; noise s.d. 1), or None. An artifact starts where the mean absolute signal of a channel over
+    `ms` exceeds `high`, and lasts as long as it stays above `low`. It is masked on all channels in `near` (C, C).
+    Spikes are too short for this: a unit of 50 s.d. that fires every 3 ms reaches about 10."""
+    w = int(ms / 1000 * fs) // 2 * 2 + 1; a = torch.nn.functional.avg_pool1d(x.abs().T[None], w, 1, w // 2)[0]; on = a > high  # (C, T)
+    if not on.any(): return None
+    a, on = (a > low).cpu().numpy(), on.cpu().numpy(); m = np.zeros(a.shape, bool)
+    for c in np.flatnonzero(on.any(1)):
+        lab, _ = label(a[c]); m[c] = np.isin(lab, np.unique(lab[on[c]]))
+    m = (np.asarray(near, "f4") @ m.astype("f4")) > 0
+    return torch.nn.functional.max_pool1d(torch.from_numpy(m.astype("f4"))[None], w, 1, w // 2)[0].T > 0
+
+
 class Recording:
     """int16 binary, (samples, channels). Yields whitened chunks with unit noise variance."""
     NFFT = 65536
     STEP = 60000
     PAD = (NFFT - STEP) // 2
 
-    def __init__(self, path, geom, fs=30000, n_file_channels=None, device=None, cmr=True, temporal_whiten=True, hp=300.0, dtype="int16", seed=0, cov="all"):
+    def __init__(self, path, geom, fs=30000, n_file_channels=None, device=None, cmr=True, temporal_whiten=True, hp=300.0, dtype="int16", seed=0, cov="all", blank=True):
         self.geom = np.asarray(geom, "f4"); self.nc = len(geom); self.fs = fs; self.cmr = cmr
         self.nfile = n_file_channels or self.nc
         self.raw = np.memmap(path, dtype, "r").reshape(-1, self.nfile)
@@ -24,6 +38,7 @@ class Recording:
         self.hp = np.abs(sosfreqz(butter(3, hp, "high", fs=fs, output="sos"), 2 * np.pi * f / fs)[1])
         self.H = torch.tensor(self.hp, dtype=torch.float32, device=self.dev)[:, None]
         self.Wh = None
+        self.near = np.linalg.norm(self.geom[:, None] - self.geom[None], axis=-1) < 100; self.blank = blank; self.masked = {}  # chunk: fraction left out as artifacts
         self.cov = cov; self._fit(temporal_whiten, np.random.default_rng(seed))
 
     def read(self, i):
@@ -38,13 +53,16 @@ class Recording:
         x = x - x.mean(0, keepdim=True)
         if self.cmr: x = x - x.median(1, keepdim=True).values
         x = torch.fft.irfft(torch.fft.rfft(x, dim=0) * self.H, n=self.NFFT, dim=0)
-        return x if self.Wh is None else x @ self.Wh
+        if self.Wh is None: return x
+        x = x @ self.Wh; m = artifacts(x, self.near, self.fs) if self.blank else None
+        if m is None: return x
+        self.masked[i] = float(m[self.PAD:self.PAD + self.STEP].float().mean()); return x * ~m.to(self.dev)
 
     def _quiet(self, x, nb, thr=4.5):
         """Mask (T,C) of samples with no threshold crossing nearby in time or space."""
         mad = np.median(np.abs(x[::7]), 0) / 0.6745
         ev = torch.from_numpy((np.abs(x) > thr * mad).astype("f4")) @ torch.from_numpy(nb.astype("f4"))
-        if self.cov == "all": return np.ones(x.shape, bool)
+        if self.cov == "all": return np.ones(x.shape, bool) if not self.blank or (m := artifacts(torch.from_numpy(x / np.maximum(mad, 1e-6)), self.near, self.fs)) is None else ~m.numpy()
         ev = torch.nn.functional.max_pool1d((ev.T[None] > 0).float(), 61, 1, 30)[0].T
         return ev.numpy() == 0
 
@@ -57,7 +75,7 @@ class Recording:
         if tw:
             ac = np.zeros(L + 1); 
             for x in segs:
-                q = self._quiet(x, near); y = np.where(q, x, 0) / x.std(0)
+                q = self._quiet(x, near); y = np.where(q, x, 0); y = y / (x.std(0) if q.all() else np.maximum(y.std(0), 1e-6))
                 for k in range(L + 1):
                     m = q[k:] & q[:len(q) - k]
                     ac[k] += (y[k:] * y[:len(y) - k]).sum() / max(1, m.sum())

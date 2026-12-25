@@ -40,7 +40,7 @@ class Sorter:
     def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
         self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
-        self.quiet = False  # too few spikes to learn their shapes in the usual way (set by detect)
+        self.left_out = 0.0; self.quiet = False  # too few spikes to learn their shapes in the usual way (set by detect)
         self.mid = None; self.spill = None  # file for the features of very long recordings (set by run)
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
@@ -52,8 +52,9 @@ class Sorter:
             z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
         self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); self.quiet = self.rec.quiet; det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
         for i, x in Dt.prefetch(self.rec.read, range(self.rec.n_chunks)):
-            st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, F.astype("f2")))
-        self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st))
+            st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, Dt.half(F)))
+        self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st)); self.left_out = sum(self.rec.masked.values()) / self.rec.n_chunks
+        if self.left_out: self.log(f"artifacts: {100 * self.left_out:.2f}% of the signal left out")
         if cache: np.savez(cache + ".npz", W=self.W, U=self.U, st=self.st, ch=self.ch, pos=self.pos, amp=self.amp); np.save(cache + "_F.npy", self.F)
 
     def register(self, idx, delta, center):
@@ -174,7 +175,7 @@ class Sorter:
             stitch = tov < 0.35 and co > 0.85 and not flat and part[k][1:] == (k, j) and part[j][1:] == (k, j)  # one unit seen before and after a displacement
             if (close and v < thr and not flat) or (ref and close and (v < 0.75 and D < 6 or D < 0.25 * nm_)) or (D < 0.28 * nm_ and v < 0.6 and not flat) or same or stitch or D < 1.5:
                 if self.n[k] < self.n[j]: k, j, q = j, k, -q
-                a, b = self._common(k, j); s = o[e[j]:e[j + 1]]; F = self.TT[k][np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)].astype("f2")
+                a, b = self._common(k, j); s = o[e[j]:e[j + 1]]; F = Dt.half(self.TT[k][np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)])
                 F[:, a] = r["F"][s][:, b].astype("f4") @ SH[q]; r["F"][s] = F; r["st"][s] -= q; r["cl"][s] = k; used[k] = used[j] = True; nm += 1
         if nm:
             i = np.argsort(r["st"], kind="stable")
@@ -250,7 +251,7 @@ class Sorter:
                 i, f = q.pop(0); n = next(todo, None)
                 if n is not None: q.append((n, ex.submit(prep, n)))
                 Y = torch.nn.functional.conv1d(torch.from_numpy(f.result()).to(rec.dev).T[:, None], det.wt); st, c, sc, F = det.detect(i, Y)
-                if len(st): pos, amp = Dt.locate(F, self.chans, c, rec.geom, rec.dev); out.append((st, c, pos, amp, F.astype("f2")))
+                if len(st): pos, amp = Dt.locate(F, self.chans, c, rec.geom, rec.dev); out.append((st, c, pos, amp, Dt.half(F)))
         if not out: return 0
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*out)); S = [x for x in self.initial_clusters() if len(x) >= 20]
         if not S: return 0
@@ -330,5 +331,5 @@ class Sorter:
         if self.spill and os.path.exists(self.spill): os.remove(self.spill)
         if out:
             os.makedirs(out, exist_ok=True); o = np.argsort(r["st"], kind="stable"); np.save(out + "/spike_times.npy", r["st"][o]); np.save(out + "/spike_clusters.npy", r["cl"][o]); np.save(out + "/amplitudes.npy", r["am"][o]); np.save(out + "/scores.npy", np.sqrt(np.maximum(r["gn"][o], 0)).astype("f4"))
-            json.dump(dict(seconds=time.time() - self.t0), open(out + "/time.json", "w"))
+            json.dump(dict(seconds=time.time() - self.t0, artifact_fraction=self.left_out), open(out + "/time.json", "w"))
         return r

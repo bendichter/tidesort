@@ -6,6 +6,11 @@ import torch.nn.functional as Fn
 NT, PRE = 61, 25
 
 
+def half(x):
+    """Half precision, with values beyond its range (65504) limited to it: they would become infinite."""
+    return np.clip(x, -65504, 65504).astype("f2")
+
+
 def _localmax(x, dt, nbmask):
     """x (C,T): True where x is the max within +-dt samples and neighboring channels."""
     m = Fn.max_pool1d(x[None], 2 * dt + 1, 1, dt)[0]; ok = torch.ones_like(x, dtype=torch.bool)

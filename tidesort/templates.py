@@ -19,8 +19,9 @@ def bin_stats(F, cl, db, K, D):
     return S.reshape(K, D, L, P), N
 
 
-def fit(S, N, chans, geom, bins, grid, ls=20.0, rho=0.97, ld=10.0, mean_shrink=1.0):
-    """GP posterior mean on `grid` for every unit. Noise variance per feature is 1 (whitened data)."""
+def fit(S, N, chans, geom, bins, grid, ls=20.0, rho=0.97, ld=10.0, mean_shrink=1.0, cap=4.0):
+    """GP posterior mean on `grid` for every unit. Noise variance per feature is 1 (whitened data).
+    No template gets a norm above `cap` times the norm of the mean waveform at the displacement of a typical spike."""
     K, D, L, P = S.shape; out = np.zeros((K, len(grid), L, P), "f4")
     def one(k):
         b = np.flatnonzero(N[k] > 0)
@@ -28,6 +29,8 @@ def fit(S, N, chans, geom, bins, grid, ls=20.0, rho=0.97, ld=10.0, mean_shrink=1
         if len(b) > 24:  # keep the best sampled bins
             b = np.sort(b[np.argsort(-N[k, b])[:24]])
         p = geom[chans[k]].astype("f8"); y = (S[k, b] / N[k, b][:, None, None]).astype("f8")
+        ny = np.sqrt((y ** 2).sum((1, 2))); o = np.argsort(ny); top = cap * ny[o][np.searchsorted(np.cumsum(N[k, b][o]), N[k, b].sum() / 2)]; far = ny > top + 3 * np.sqrt(L * P / N[k, b])  # a few contaminated spikes at a rare displacement
+        if far.any(): y[far] *= (top / ny[far])[:, None, None]
         s2 = max(1e-3, float(((y ** 2).sum((1, 2)) * N[k, b]).sum() / N[k, b].sum()) / (L * P)) * 4
         def kern(da, db):
             xy = p[None, :, None, None, 0] - p[None, None, None, :, 0]
@@ -38,5 +41,7 @@ def fit(S, N, chans, geom, bins, grid, ls=20.0, rho=0.97, ld=10.0, mean_shrink=1
         d = bins[b].astype("f8"); A = kern(d, d); A[np.diag_indices_from(A)] += np.repeat(1 / (N[k, b] * s2), L) + 1e-4
         g = grid.astype("f8")
         out[k] = (kern(g, d) @ np.linalg.solve(A, y.reshape(len(b) * L, P))).reshape(len(g), L, P)
+        nr = np.sqrt((out[k].astype("f8") ** 2).sum((1, 2))); big = nr > top  # shapes that do not vary smoothly in space, such as artifacts, are extrapolated to huge values
+        if big.any(): out[k, big] *= (top / nr[big])[:, None, None].astype("f4")
     with ThreadPoolExecutor(12) as ex: list(ex.map(one, range(K)))
     return out

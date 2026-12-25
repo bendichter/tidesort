@@ -69,6 +69,14 @@ The fix was developed on simulated quiet recordings only. Removing the error alo
 
 The failed SpikeForest runs count as failures of 0.2.0a1. Results of the fixed version are reported separately, because the failures on these recordings led to the fix.
 
+### Artifacts
+
+On one SpikeForest recording from an awake animal, two worker processes of 0.2.0a1 used about 200 GB of memory each. The cause was a chain of events. Artifacts became units. Their templates were too large, which made the waveforms of overlapping spikes too large, which made the next templates even larger. After several rounds the values were beyond the range of 16-bit numbers. The clustering step then received invalid values, returned thousands of clusters, and compared all of them at once.
+
+The fix was developed on simulated recordings with five kinds of artifacts. With 0.2.0a2, sorts of these recordings ran out of a memory limit or grew to hundreds of units. With the fix, all ten neurons were found in each of nine simulated recordings. Six of these had no false units, two with clipped signals had one and two, and one with frequent jumps on single channels had 19.
+
+The threshold for artifacts was first 20, then 10, and then 15. A test showed that 10 could remove bursts of very large neurons. The largest values in ordinary signal were 4.3 in the tuning recordings and 9.5 in the SpikeForest recordings, for which only the signal was examined.
+
 ## Known Gaps
 
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.

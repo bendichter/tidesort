@@ -61,7 +61,7 @@ def merge_unimodal(X, lab, st=None, thr=0.25, cap=3000, rng=None, n_try=6, local
     while lab.max() > 0:
         K = lab.max() + 1; n = np.bincount(lab); mu = np.stack([np.bincount(lab, X[:, d], K) for d in range(X.shape[1])], 1) / n[:, None]
         idx = [np.flatnonzero(lab == k) for k in range(K)]; cache = {} if "cache" not in locals() else cache
-        D = np.linalg.norm(mu[:, None] - mu[None], axis=2); np.fill_diagonal(D, np.inf); best = (thr, None)
+        D = np.stack([np.linalg.norm(m - mu, axis=1) for m in mu]); np.fill_diagonal(D, np.inf); best = (thr, None)
         cand = {tuple(sorted((k, j))) for k in range(K) for j in np.argsort(D[k])[:n_try] if j != k}
         ids = uid if "uid" in locals() else list(range(K)); uid = ids
         for a, b in sorted(cand, key=lambda q: D[q]):

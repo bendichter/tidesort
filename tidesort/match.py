@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch
 from numba import njit
-from .detect import prefetch
+from .detect import PRE, half, prefetch
 
 BL = 32  # time-block length used to index maxima
 
@@ -109,6 +109,9 @@ def _clean(Y, st, cl, am, TT, ss, chans, inv, WW, nt):
         k = cl[i]; t = st[i]
         for l in range(L):
             for p in range(P): F[i, l, p] = Y[p, chans[k, l], t]
+        y2 = 0.0
+        for l in range(L):
+            for p in range(P): y2 += F[i, l, p] ** 2
         while st[lo] <= t - nt: lo += 1
         j = lo
         while j < n and st[j] < t + nt:
@@ -122,6 +125,14 @@ def _clean(Y, st, cl, am, TT, ss, chans, inv, WW, nt):
                             for q in range(P): x += WW[p, q, d] * TT[ss[j], kj, m, q]
                             F[i, l, p] -= a * x
             j += 1
+        f2 = 0.0
+        for l in range(L):
+            for p in range(P): f2 += F[i, l, p] ** 2
+        top = 4 * np.sqrt(y2) + 100
+        if f2 > top ** 2:  # far beyond what was recorded: oversized templates nearby, which this spike would make even larger
+            s = top / np.sqrt(f2)
+            for l in range(L):
+                for p in range(P): F[i, l, p] *= s
         r = 0.0
         for l in range(L):
             for p in range(P): r += (F[i, l, p] - am[i] * TT[ss[i], k, l, p]) ** 2
@@ -214,7 +225,7 @@ class Matcher:
 
     def run(self, chunks=None, features=False, resid=None, spill=None, limit=6e9):
         """Match all chunks. Returns dict with st, cl, am, gn, (F, R). Features beyond `limit` bytes go to the file `spill`, if given."""
-        rec, nt = self.rec, self.nt; K = len(self.TT); C = rec.nc; off = int(np.argmax(np.abs(self.W[0])))
+        rec, nt = self.rec, self.nt; K = len(self.TT); C = rec.nc; off = PRE
         chunks = range(rec.n_chunks) if chunks is None else chunks
         m0, m1 = rec.PAD - 256, rec.PAD + rec.STEP + 256
         def work(i, B, Y, TA, G, seg, sl):
@@ -223,7 +234,7 @@ class Matcher:
             o = np.argsort(st, kind="stable"); st, cl, am, gn = st[o], cl[o], am[o], gn[o]; r = {}
             if features: r["F"], r["R"] = _clean(Y, st, cl, am, TA, seg[st // sl], self.chans, self.inv, self.WW, nt)
             k = (st >= rec.PAD) & (st < rec.PAD + rec.STEP); t = st + i * rec.STEP - rec.PAD + off; k &= (t >= 0) & (t < rec.n)
-            if features: r["F"] = r["F"][k].astype("f2"); r["R"] = r["R"][k]
+            if features: r["F"] = half(r["F"][k]); r["R"] = r["R"][k]
             return dict(st=t[k], cl=cl[k], am=am[k], gn=gn[k], **r)
         res, q = [], []; per = rec.NFFT * 4 * (K + (C * self.P if features else 0)) + len(self.idx) * (2 * nt - 1) * 4; inflight = max(3, min(self.workers + 2, int(14e9 / per))); fh, held = None, 0  # bound memory held by queued chunks
         def take(r):
