@@ -26,6 +26,8 @@ Python 3.11 or later is required.
 
 Each template is a smooth function of probe displacement (a Gaussian process), so the raw data are never interpolated. Matching is greedy with exact subtraction of overlapping spikes.
 
+[ALGORITHM.md](ALGORITHM.md) describes each step and compares the design with Kilosort4 and Lupin.
+
 ## Results
 
 The scores behind these tables, including the score of every true unit, are in [`results/`](results).
