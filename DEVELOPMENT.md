@@ -77,6 +77,8 @@ The fix was developed on simulated recordings with five kinds of artifacts. With
 
 The threshold for artifacts was first 20, then 10, and then 15. A test showed that 10 could remove bursts of very large neurons. The largest values in ordinary signal were 4.3 in the tuning recordings and 9.5 in the SpikeForest recordings, for which only the signal was examined.
 
+The SpikeForest recording was sorted once with the finished fix, and it completed. Only 0.12% of its signal was left out, so the limits on templates and waveforms were needed as well. The accuracy for its known neuron was 0.69. The result had 178 units and 1.6 million spikes on 32 channels, so many of them are probably false.
+
 ## Known Gaps
 
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
@@ -86,6 +88,7 @@ The threshold for artifacts was first 20, then 10, and then 15. A test showed th
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
 - All benchmarks ran on Apple hardware. Automated tests sort a small simulated recording on the CPU, on Linux and macOS. CUDA has not been tested, and no full-length recording has been sorted on the CPU.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.
+- Thresholds assume that the noise level is constant. When it rises for part of a recording, as in some awake animals, tidesort finds many false spikes.
 - The code is dense and has few comments.
 
 ## Releases
