@@ -32,13 +32,26 @@ def standard_shapes(rec):
     y = np.stack([v[k - PRE:k - PRE + NT] for v, k in zip(y, c)]); y = y * -np.sign(y[:, PRE:PRE + 1]); return (y / np.linalg.norm(y, axis=1, keepdims=True)).astype("f4")
 
 
+def noise_levels(rec, hop=1500, start=1.2, full=1.4):
+    """Local noise level (C, windows of `hop` samples), 1 where it is normal: how much larger than usual the output of spike-shaped
+    filters is. Half of the samples lie below the median, so separate spikes hardly change it. Rises below `start` are ignored, because
+    busy moments with many real spikes also look like small rises; rises above `full` count completely."""
+    d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); S = np.exp(-d ** 2 / (2 * 16.0 ** 2)); S[S < 0.02] = 0; S /= np.linalg.norm(S, axis=1, keepdims=True); S = torch.tensor(S, dtype=torch.float32, device=rec.dev)
+    G = torch.tensor(standard_shapes(rec)[[1, 6, 13], None], device=rec.dev); step, w = 5, hop // 5; near = torch.tensor(d < 60, dtype=torch.float32, device=rec.dev); near /= near.sum(1, keepdim=True); out = []; m = rec.STEP // hop
+    for i, raw in prefetch(rec.read, range(rec.n_chunks)):
+        z = Fn.conv1d(rec.chunk(i, raw)[rec.PAD - hop // 2 - PRE:rec.PAD + rec.STEP + hop // 2 + NT].T[:, None], G, stride=step); z = torch.einsum("cd,djt->cjt", S, z).abs()  # (C, shapes, T)
+        out.append((near @ z.unfold(2, 2 * w, w)[:, :, :m].median(3).values.mean(1)).cpu().numpy())
+    q = np.concatenate(out, 1)[:, :int(np.ceil(rec.n / hop))]; q = q / np.maximum(np.median(q, 1, keepdims=True), 1e-6)
+    return (1 + (q - 1) * np.clip((q - start) / (full - start), 0, 1)).astype("f4")
+
+
 def learn_basis(rec, P=8, J=8, Jp=4, n_chunks=12, thr=5.5, seed=0):
     """Temporal PCs (P,NT), and unit-norm prototype shapes expressed in that basis: J negative-going and up to Jp positive-going ones."""
     d = np.linalg.norm(rec.geom[:, None] - rec.geom[None], axis=-1); nb = _nbidx(d, 60, rec.dev)
     sn, sp = [], []; first = np.unique(np.linspace(0, rec.n_chunks - 1, n_chunks).astype(int))
     for q, i in enumerate(np.r_[first, np.random.default_rng(seed).permutation(np.setdiff1d(np.arange(rec.n_chunks), first))]):
         if q >= len(first) and sum(map(len, sn)) >= 50 * J: break  # quiet recordings need more than the first chunks
-        x = rec.chunk(i).T.contiguous(); a = x.abs()  # the largest deflection of either sign nearby defines the event
+        x = rec.chunk(i).T.contiguous(); a = x.abs() / torch.from_numpy(rec.noise(i, x.shape[1])).to(rec.dev)  # the largest deflection of either sign nearby defines the event
         pk = _localmax(a, 20, nb) & (a > thr); pk[:, :200] = False; pk[:, -200:] = False
         c, t = torch.nonzero(pk, as_tuple=True); s = x[c[:, None], t[:, None] - PRE + torch.arange(NT, device=rec.dev)]
         up = x[c, t] > 0; sn.append(s[~up].cpu().numpy()); sp.append(s[up].cpu().numpy())
@@ -77,7 +90,7 @@ class Detector:
         for q in range(0, len(c), 4096):
             z = Z[:, :, (t[q:q + 4096, None] + torch.arange(-1, 2, device=rec.dev)).ravel()].reshape(len(Z), rec.nc, -1, 3)
             for s in self.S: sc[q:q + 4096] = torch.maximum(sc[q:q + 4096], torch.einsum("nc,jcno->jno", s[c[q:q + 4096]], z).amax(0))
-        v, o = sc.max(1); t = t + o - 1; k = (v > self.thr) & (t >= rec.PAD - PRE) & (t < rec.PAD - PRE + rec.STEP); c, t, v = c[k], t[k], v[k]
+        v, o = sc.max(1); t = t + o - 1; k = (v > self.thr * torch.from_numpy(rec.noise(i, Z.shape[-1])).to(rec.dev)[c, t]) & (t >= rec.PAD - PRE) & (t < rec.PAD - PRE + rec.STEP); c, t, v = c[k], t[k], v[k]
         F = Y[self.ct[c], :, t[:, None]]
         o = torch.argsort(t); st = t[o].cpu().numpy() + i * rec.STEP - rec.PAD + PRE; k = (st >= 0) & (st < rec.n)
         return st[k], c[o].cpu().numpy()[k], v[o].cpu().numpy()[k], F[o].cpu().numpy()[k]

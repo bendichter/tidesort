@@ -79,6 +79,12 @@ The threshold for artifacts was first 20, then 10, and then 15. A test showed th
 
 The SpikeForest recording was sorted once with the finished fix, and it completed. Only 0.12% of its signal was left out, so the limits on templates and waveforms were needed as well. The accuracy for its known neuron was 0.69. The result had 178 units and 1.6 million spikes on 32 channels, so many of them are probably false.
 
+### Changes in the Noise Level
+
+In the SpikeForest recording described above, the number of spikes that 0.2.0a3 found followed the noise level closely (correlation 0.91). It found 540 spikes per second in the calmest half of the time and 18,700 in the loudest hundredth. Only the signal and the result of the sorter were used for this, not the ground truth.
+
+The fix was developed on simulated noise and then compared with 0.2.0a3 on tuning recordings. In a simulation with 5,453 true spikes, 0.2.0a3 found 58,989 spikes in 53 units, and the new version found 5,453 in the 12 true units. On three 40-second pieces of real tuning recordings with added units, the new version found 65 of 81 units, and 0.2.0a3 found 61. In one of the three pieces the mean accuracy was slightly lower (0.870, compared with 0.878). In a simulation with weak neurons and bursts of noise shared between channels, about 3% of the true spikes were missed.
+
 ## Known Gaps
 
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
@@ -88,7 +94,7 @@ The SpikeForest recording was sorted once with the finished fix, and it complete
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
 - All benchmarks ran on Apple hardware. Automated tests sort a small simulated recording on the CPU, on Linux and macOS. CUDA has not been tested, and no full-length recording has been sorted on the CPU.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.
-- Thresholds assume that the noise level is constant. When it rises for part of a recording, as in some awake animals, tidesort finds many false spikes.
+- When most neurons around a channel fire at about 100 Hz at the same time, their spikes raise the measured noise level, and weak spikes can be missed there.
 - The code is dense and has few comments.
 
 ## Releases

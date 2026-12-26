@@ -38,7 +38,8 @@ class Recording:
         self.hp = np.abs(sosfreqz(butter(3, hp, "high", fs=fs, output="sos"), 2 * np.pi * f / fs)[1])
         self.H = torch.tensor(self.hp, dtype=torch.float32, device=self.dev)[:, None]
         self.Wh = None
-        self.near = np.linalg.norm(self.geom[:, None] - self.geom[None], axis=-1) < 100; self.blank = blank; self.masked = {}  # chunk: fraction left out as artifacts
+        self.near = np.linalg.norm(self.geom[:, None] - self.geom[None], axis=-1) < 100; self.blank = blank; self.level, self.hop = None, 1500  # local noise level per channel and window (set by the sorter)
+        self.masked = {}  # chunk: fraction left out as artifacts
         self.cov = cov; self._fit(temporal_whiten, np.random.default_rng(seed))
 
     def read(self, i):
@@ -57,6 +58,11 @@ class Recording:
         x = x @ self.Wh; m = artifacts(x, self.near, self.fs) if self.blank else None
         if m is None: return x
         self.masked[i] = float(m[self.PAD:self.PAD + self.STEP].float().mean()); return x * ~m.to(self.dev)
+
+    def noise(self, i, n, channels=slice(None)):
+        """Local noise level (channels, n samples) of chunk i, 1 where it is normal."""
+        if self.level is None: return np.ones((self.nc, n), "f4")[channels]
+        return self.level[channels][:, np.clip((i * self.STEP - self.PAD + np.arange(n)) // self.hop, 0, self.level.shape[1] - 1)]
 
     def _quiet(self, x, nb, thr=4.5):
         """Mask (T,C) of samples with no threshold crossing nearby in time or space."""

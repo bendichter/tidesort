@@ -24,19 +24,19 @@ def _axpy(x, g, a):
 
 @njit(cache=True, nogil=True)
 def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npass=1, rad=6):
-    """Greedy pursuit on correlations B (K,T). Returns times, units, amplitudes, gains (descending gain order)."""
+    """Greedy pursuit on correlations B (K,T), with thresholds thr (K, blocks) on the gain. Returns times, units, amplitudes, gains (descending gain order)."""
     K, T = B.shape; nb = (t1 - t0) // BL
     den = 1.0 / (NN + lam)  # (states, K); seg[t // sl] is the displacement state at sample t
     M = np.zeros((K, nb), np.float32); A = np.zeros((K, nb), np.int32)
     lock = np.zeros((K, nb * BL), np.int16)
     heap = [(np.float32(0), 0, 0)]
-    U = len(NN); root = np.zeros((U, K), np.float32); bs = np.zeros(nb, np.int64)
+    root = np.zeros((K, nb), np.float32); bs = np.zeros(nb, np.int64)
     for b in range(nb): bs[b] = seg[(t0 + b * BL + BL // 2) // sl]
-    for u in range(U):
-        for k in range(K): root[u, k] = np.sqrt((thr[k] + lam) * (NN[u, k] + lam)) - lam
+    for k in range(K):
+        for b in range(nb): root[k, b] = np.sqrt((thr[k, b] + lam) * (NN[bs[b], k] + lam)) - lam
     for k in range(K):
         for b in range(nb):
-            m = root[bs[b], k]; a = -1
+            m = root[k, b]; a = -1
             for t in range(t0 + b * BL, t0 + (b + 1) * BL):
                 if B[k, t] > m: m = B[k, t]; a = t
             if a >= 0:
@@ -57,7 +57,7 @@ def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npa
             j = np.int64(idx[q])
             _axpy(B[j, lo:hi], G[q, lo - t + nt - 1:hi - t + nt - 1], a)
             for bb in range(b0, b1 + 1):
-                m = root[bs[bb], j]; ai = -1
+                m = root[j, bb]; ai = -1
                 if _peak(B[j, t0 + bb * BL:t0 + (bb + 1) * BL]) <= m: M[j, bb] = 0; continue  # nothing above threshold: the usual case
                 for s in range(bb * BL, (bb + 1) * BL):
                     x = B[j, t0 + s]
@@ -91,7 +91,7 @@ def _pursue(B, NN, lam, thr, ptr, idx, GG, seg, sl, nt, t0, t1, refr, maxsp, npa
                 if lock[j, s - t0] == 0 and B[j, s] + lam > 0:
                     v = (B[j, s] + lam) ** 2 * den[us, j] - lam
                     if v > bv: bv = v; bk = j; bt = s
-        if bv < thr[bk]: bk = k; bt = t
+        if bv < thr[bk, (bt - t0) // BL]: bk = k; bt = t
         a = (B[bk, bt] + lam) * den[us, bk]; st[o] = bt; cl[o] = bk; am[o] = a; gn[o] = (B[bk, bt] + lam) ** 2 * den[us, bk] - lam
         lo = max(0, bt - nt + 1); hi = min(T, bt + nt)
         for u in range(max(0, bt - t0 - refr), min(nb * BL, bt - t0 + refr + 1)): lock[bk, u] += 1
@@ -229,8 +229,9 @@ class Matcher:
         chunks = range(rec.n_chunks) if chunks is None else chunks
         m0, m1 = rec.PAD - 256, rec.PAD + rec.STEP + 256
         def work(i, B, Y, TA, G, seg, sl):
-            N = (TA ** 2).sum((2, 3))
-            st, cl, am, gn = _pursue(B, N, self.lam, np.full(K, self.thr, "f4"), self.ptr, self.idx, G, seg, sl, nt, m0, m1, self.refr, 200000)
+            N = (TA ** 2).sum((2, 3)); loud = rec.noise(i, rec.NFFT, self.chans[:, 0])[:, m0 + PRE + BL // 2:m1 + PRE:BL][:, :(m1 - m0) // BL]  # noise level at each unit and block
+            st, cl, am, gn = _pursue(B, N, self.lam, np.float32(self.thr) * loud ** 2, self.ptr, self.idx, G, seg, sl, nt, m0, m1, self.refr, 200000)
+            gn /= loud[cl, np.minimum((st - m0) // BL, loud.shape[1] - 1)] ** 2  # in units of the local noise
             o = np.argsort(st, kind="stable"); st, cl, am, gn = st[o], cl[o], am[o], gn[o]; r = {}
             if features: r["F"], r["R"] = _clean(Y, st, cl, am, TA, seg[st // sl], self.chans, self.inv, self.WW, nt)
             k = (st >= rec.PAD) & (st < rec.PAD + rec.STEP); t = st + i * rec.STEP - rec.PAD + off; k &= (t >= 0) & (t < rec.n)

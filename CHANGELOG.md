@@ -2,6 +2,8 @@
 
 ## 0.2.0a4 (unreleased)
 
+- The thresholds for detection and matching now follow the local noise level. When the noise became louder for part of a recording, as in some awake animals, earlier versions found many false spikes and units there.
+- The scores in `scores.npy` are relative to the local noise level.
 - Spike times are correct again when the first temporal component does not peak at sample 25 of the spike window. In 0.2.0a3, all spike times of such a recording were shifted by the difference, usually one sample. Earlier versions were correct.
 
 ## 0.2.0a3 (2026-12-25)

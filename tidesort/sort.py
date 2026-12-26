@@ -50,6 +50,7 @@ class Sorter:
     def detect(self, thr=6.0, cache=None):
         if cache and os.path.exists(cache + ".npz"):
             z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
+        self.rec.level = Dt.noise_levels(self.rec); q = float((self.rec.level > 1).mean()); self.log(f"noise raised in {100 * q:.1f}% of the recording") if q else None
         self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); self.quiet = self.rec.quiet; det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
         for i, x in Dt.prefetch(self.rec.read, range(self.rec.n_chunks)):
             st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, Dt.half(F)))
@@ -289,7 +290,7 @@ class Sorter:
 
     def load_state(self, path):
         with open(path, "rb") as f: d = pickle.load(f)
-        self.__dict__.update(d["state"]); self.t0 = time.time() - d["elapsed"]; self.F = None; self.mid = d.get("mid"); self.log("continuing", f"in round {d['it']}, stage {self.mid['stage']}" if self.mid else f"after round {d['it']}"); return d["it"] if self.mid else d["it"] + 1
+        self.__dict__.update(d["state"]); self.rec.level = Dt.noise_levels(self.rec); self.t0 = time.time() - d["elapsed"]; self.F = None; self.mid = d.get("mid"); self.log("continuing", f"in round {d['it']}, stage {self.mid['stage']}" if self.mid else f"after round {d['it']}"); return d["it"] if self.mid else d["it"] + 1
 
     def start(self, cache=None):
         self.detect(cache=cache); k = self.amp > 7; self.motion = Mo.estimate(self.st[k], self.pos[k, 1], self.amp[k], self.rec); self.log("motion range", np.ptp(self.motion.disp, 0).round(1))

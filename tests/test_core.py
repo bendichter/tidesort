@@ -91,7 +91,7 @@ def _pursue_pair(gap):
     for t, k in true: x[t:t + nt] += s[k]
     B = np.stack([np.correlate(x, u, "valid") for u in s]).astype("f4")
     G = np.stack([np.correlate(s[k], s[j], "full") for k in range(2) for j in range(2)]).astype("f4")  # correlation of j with a spike of k, by lag
-    st, cl, am, _ = _pursue(B, N, 100.0, np.full(2, 6.0, "f4"), np.array([0, 2, 4]), np.array([0, 1, 0, 1], "i4"), G[None], np.zeros(1, int), T, nt, 64, 64 + 32 * 58, 5, 100)
+    st, cl, am, _ = _pursue(B, N, 100.0, np.full((2, 58), 6.0, "f4"), np.array([0, 2, 4]), np.array([0, 1, 0, 1], "i4"), G[None], np.zeros(1, int), T, nt, 64, 64 + 32 * 58, 5, 100)
     return sorted(zip(st.tolist(), cl.tolist())), true, am
 
 
