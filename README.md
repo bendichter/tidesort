@@ -6,7 +6,7 @@ A drift-aware spike sorter for high-density probes, benchmarked against Kilosort
 
 ## Status
 
-This is a research prototype. It has been tested on simulated and hybrid recordings only, and all of its benchmarks ran on one Apple computer. Do not rely on it for scientific conclusions without checking its output.
+This is a research prototype. It has been tested on simulated and hybrid recordings and on 63 recordings in which one neuron was also recorded with a second electrode. All of its benchmarks ran on one Apple computer. Do not rely on it for scientific conclusions without checking its output.
 
 ## Installation
 
@@ -68,6 +68,23 @@ Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell give
 | **Total of 576** |  | **529** | 384 | 456 | 343 |
 
 DARTsort is equal or slightly better when the probe does not move. Lupin is the closest to tidesort when the probe moves. tidesort leaves more false-positive units on drifting recordings than on most static ones.
+
+### SpikeForest recordings
+
+These results are for version 0.2.0a1 on 123 recordings from [SpikeForest](https://dandiarchive.org/dandiset/000618). Each cell gives the number of neurons with an accuracy of at least 0.8. For Kilosort4 and Lupin, the better of two settings is shown in each row. The highest number in each row is in bold.
+
+| Recordings | Neurons | tidesort | Kilosort4 | Lupin |
+|---|---|---|---|---|
+| Hybrid with drift, 16 channels | 95 | **91** | 51 | 58 |
+| Hybrid with drift, 32 channels | 199 | **191** | 152 | 161 |
+| Hybrid with drift, 64 channels | 135 | **134** | 95 | 112 |
+| Hybrid without drift, 16 to 64 channels | 473 | **473** | 470 | 454 |
+| Hybrid with drift, 4 channels | 39 | 4 | 10 | **32** |
+| Hybrid without drift, 4 channels | 30 | 4 | 18 | **30** |
+| Paired, 16 or more channels | 60 | **22** | 18 | 19 |
+| Paired, 4 channels | 3 | 0 | 0 | 0 |
+
+**tidesort is not suited to recordings with 4 channels.** The other two sorters find many more neurons there. Version 0.2.0a1 also failed on 16 of the 123 recordings, and each failure counts as an accuracy of 0. Later versions complete all of them. The hybrid recordings contain the same neurons in several channel layouts, so the rows are not independent of each other. The [protocol and full results](https://github.com/bendichter/tidesort/blob/main/bench/SPIKEFOREST.md) include the fixed versions and all settings.
 
 ### Speed
 

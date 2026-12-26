@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0a4 (unreleased)
+## 0.2.0a4 (2026-12-25)
 
 - The thresholds for detection and matching now follow the local noise level. When the noise became louder for part of a recording, as in some awake animals, earlier versions found many false spikes and units there.
 - The scores in `scores.npy` are relative to the local noise level.
