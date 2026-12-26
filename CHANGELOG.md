@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0a5 (unreleased)
+## 0.2.0a5 (2026-12-25)
 
 - Neurons that fire in bursts are no longer split when the later spikes of a burst are smaller and wider than the first. Such units are now joined at the end.
 - Large neurons whose waveform varies from spike to spike are split less often. Two units with nearly the same waveform at the same place are joined at the end when they never fire together, although chance predicts it.
