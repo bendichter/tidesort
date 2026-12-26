@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0a5 (unreleased)
+
+- Neurons that fire in bursts are no longer split when the later spikes of a burst are smaller and wider than the first. Such units are now joined at the end. Recordings without such units give the same results as before.
+
 ## 0.2.0a4 (2026-12-25)
 
 - The thresholds for detection and matching now follow the local noise level. When the noise became louder for part of a recording, as in some awake animals, earlier versions found many false spikes and units there.

@@ -87,8 +87,21 @@ The fix was developed on simulated noise and then compared with 0.2.0a3 on tunin
 
 The finished version was then run once on three SpikeForest recordings, and nothing was changed afterwards. In the recording described above, the accuracy for the known neuron rose from 0.69 to 0.78, and the number of spikes fell from 1.64 million to 1.29 million. In `paired-boyden32c-915-10-1`, the accuracy fell from 0.86 to 0.81: precision rose from 0.90 to 0.95, but recall fell from 0.96 to 0.85. Most of the missing spikes were found but assigned to other units. The third recording gave the same result as before.
 
+### Neurons That Fire in Bursts
+
+In the SpikeForest test, 0.2.0a1 had an accuracy of 0.40 on `paired-kampff-2015-09-03-Pair-9-0A`, where Kilosort4 and Lupin had 0.95. The neuron was split into parts. Its spikes become smaller and wider within a burst, so the later spikes formed a unit of their own. The ground truth was used to find this cause, so this recording is no longer a test for later versions.
+
+The split depended on chance. On the whole recording, the accuracy was 0.96 with 0.2.0a1 and another random seed, 0.45 with 0.2.0a3, and 0.95 with 0.2.0a4. On the first 150 seconds, 0.2.0a4 also split the neuron (0.54). With the new rule, the accuracy there is 0.95.
+
+The rule was developed on simulated bursting neurons, all of which 0.2.0a4 split in half. It was then checked in three ways:
+
+- In 4,696 pairs of different known neurons in tuning recordings, the difference between the shares of spikes shortly after and shortly before a spike of the other neuron was at most 0.04. The rule needs 0.25, and the split neuron had 0.60.
+- In simulated pairs where one neuron drives the other, the pairs stayed separate in five of six simulations. In the sixth, one pair was joined. There, 60% of the spikes were passed on, the waveforms were almost equal, and the recording lasted only 60 seconds.
+- On parts of two tuning recordings, the results were identical to those of 0.2.0a4.
+
 ## Known Gaps
 
+- A bursting neuron is still split when its later spikes are about twice as wide as the first and the recording has too few spikes to exclude two separate neurons.
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
 - There is no test on recordings without added or simulated ground truth, and no test by people who curate spike sorting.
 - The Kilosort4 baseline was Ben Dichter's fork at commit `d596b6a`, which has two commits for faster spike detection on top of MouseLand `0e07514`. The first version of these documents did not say so. The speed of stock Kilosort4 was not measured.

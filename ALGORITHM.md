@@ -55,6 +55,7 @@ The second idea is repetition. tidesort goes through the recording eight times. 
 
 - **Splitting.** The template is subtracted from each spike of a unit. If what remains has more structure than noise would have, and the structure has separate peaks, the unit is split. Parts that share a refractory period stay together.
 - **Merging.** Two units are compared at the displacements where both were seen, at time shifts of up to 5 samples. They are merged when their spikes form a single peak along the difference between their templates, or when they clearly share a refractory period.
+- **Bursts.** In a burst, the later spikes of a neuron can be so much smaller and wider that they form a unit of their own. Both templates are kept during sorting, because both are needed to subtract the spikes. The two units are joined after the last round when many spikes of one come 2 to 15 ms after a spike of the other, few come before one, and the two almost never fire within 1 ms of each other. The templates must also be similar, or have the same distribution over the channels. When the two units fire together as often as expected by chance, they are different neurons and stay separate.
 - **Joining across time.** Two units with similar templates that are active at different times can be joined, because a sudden displacement can divide one neuron into two units.
 
 ### 8. Motion Refinement and Missed Units

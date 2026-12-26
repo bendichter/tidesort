@@ -202,6 +202,34 @@ class Sorter:
             return False
         with ThreadPoolExecutor(12) as ex: return np.array(list(ex.map(one, range(K))), bool)
 
+    def bursts(self, r, near=30, lo=60, hi=450, frac=0.25, cos=0.8, max_shift=5):
+        """Join units that hold different spikes of the same bursts. In a burst, the later spikes can be so much smaller and wider that they form a unit of their own.
+        Signs of one neuron: many spikes of one unit come 2-15 ms after a spike of the other, few come before one, and the two almost never fire within 1 ms. Returns the number of joins.
+        A neuron that drives a neighbor looks similar, but the driven neuron also fires on its own, and then the two do fire together at the rate expected by chance."""
+        T = self.TT[:, len(GRID) // 2]; W = self.W; nt = W.shape[1]; z = self.rec.geom[self.pk]; SH = []; m = 0
+        for q in range(-max_shift, max_shift + 1): w = np.zeros_like(W); w[:, max(0, q):nt + min(0, q)] = W[:, max(0, -q):nt - max(0, q)]; SH.append(w @ W.T)
+        def like(k, j):
+            a, b = self._common(k, j); x, y = T[k][a], T[j][b]  # (channels, components)
+            if len(a) < min(8, self.chans.shape[1]): return 0
+            c = max((x * (y @ h)).sum() for h in SH) / np.sqrt((x ** 2).sum() * (y ** 2).sum()); f, g = np.linalg.norm(x, axis=1), np.linalg.norm(y, axis=1)
+            return 2 if c > cos else int(c > cos / 2 and f @ g > 0.95 * np.linalg.norm(f) * np.linalg.norm(g))  # 2: similar waveforms. 1: only the same place
+        o = np.argsort(r["cl"], kind="stable"); st = np.split(r["st"][o], np.cumsum(np.bincount(r["cl"], minlength=len(T)))[:-1]); st = [np.sort(x) for x in st]; n = np.array([len(x) for x in st])
+        count = lambda a, b, i, j: np.searchsorted(a, b + j, "right") - np.searchsorted(a, b + i, "left")  # spikes of a from i to j samples after each spike of b
+        def test(k, j):
+            """j follows k: the share of j's spikes with a spike of k shortly before, minus the share with one shortly after."""
+            a, b = st[k], st[j]; pre, post = count(a, b, -hi, -lo), count(a, b, lo, hi); exp = (pre.sum() + post.sum()) * (2 * near + 1) / (2 * (hi - lo + 1))
+            c = count(a, b, -near, near).sum(); far = (count(a, b, -3000, -600).sum() + count(a, b, 600, 3000).sum()) * (2 * near + 1) / 4802  # far: expected by chance, from 20-100 ms
+            return (pre > 0).mean() - (post > 0).mean() if exp > 10 and c < 0.2 * exp and (c < 0.4 * far if far >= 6 else L[k, j] == 2) else 0.0
+        L = {(k, j): like(k, j) for k in range(len(T)) for j in np.flatnonzero((np.hypot(*(z - z[k]).T) < 60) & (n >= self.min_spikes)) if j != k and n[k] >= self.min_spikes}; P = {p: None for p, x in L.items() if x}
+        while P:
+            for p in P: P[p] = test(*p) if P[p] is None else P[p]
+            (k, j), x = max(P.items(), key=lambda c: c[1])
+            if x < frac: break
+            self.log(f"  joined unit {j} ({n[j]} spikes) to {k} ({n[k]}): follows it in {x:.2f} of its spikes")
+            r["cl"][r["cl"] == j] = k; st[k] = np.sort(np.r_[st[k], st[j]]); n[k] += n[j]; n[j] = 0; m += 1; P = {p: None if k in p else v for p, v in P.items() if j not in p}
+        if m: self.n = n; self.keep(r, n > 0)
+        return m
+
     def weak(self, r):
         """Units whose median spike score is below the floor."""
         o = np.argsort(r["cl"], kind="stable"); s = np.sqrt(np.maximum(r["gn"][o], 0)); e = np.r_[0, np.cumsum(np.bincount(r["cl"], minlength=len(self.TT)))]
@@ -316,7 +344,7 @@ class Sorter:
                 if last: self.n = np.bincount(r["cl"], minlength=len(self.TT))
                 else: self.refit(r)
                 if evaluate: evaluate(r["st"], r["cl"])
-                if last: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); self.log("  final prune", d, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
+                if last: d = self.prune(r); x = self.satellites(r); self.keep(r, ~x); n = self.trim(r); w = self.weak(r); self.keep(r, ~w); sh = self.align(r); j = self.bursts(r); self.log("  final prune", d, "joined burst parts", j, "echoes", int(x.sum()), "weak", int(w.sum()), "trimmed spikes", n, "realigned units", int((np.abs(sh) > 2).sum())); break  # echo templates stay in the model until here: they absorb the tails
             r = mid["r"]; save = (lambda: self.save_state(checkpoint, it, mid)) if checkpoint and isinstance(r["F"], Spilled) else lambda: None  # long rounds are saved step by step
             if mid["stage"] == "matched" and self.quiet:  # join the pieces of each unit before small units are dropped
                 for q in range(6):
