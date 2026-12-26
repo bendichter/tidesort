@@ -1,11 +1,15 @@
 # Changelog
 
+## 0.2.0a4 (unreleased)
+
+- Spike times are correct again when the first temporal component does not peak at sample 25 of the spike window. In 0.2.0a3, all spike times of such a recording were shifted by the difference, usually one sample. Earlier versions were correct.
+
 ## 0.2.0a3 (2026-12-25)
 
 - Recordings with large artifacts no longer use up the memory of the computer. In 0.2.0a2 and earlier versions, artifacts became units, their templates grew without limit, and a later step could then ask for hundreds of gigabytes.
 - Artifacts are now left out before sorting, on the affected channels only. The program reports the fraction of the signal that was left out, and saves it in `time.json` as `artifact_fraction`. No spikes are reported there. `Recording(..., blank=False)` turns this off.
 - The size of a template is limited to four times that of the unit's typical waveform, and the size of a spike's waveform is limited by what was recorded.
-- Spike times could be shifted by a sample or more in recordings with unusual spike shapes, between the matching step and the search for missed units.
+- This version introduced an error in spike times for some recordings, which is corrected in 0.2.0a4.
 - The results of recordings without artifacts do not change. This was checked on 30 seconds of two tuning recordings, where all spikes and amplitudes were identical to 0.2.0a2.
 
 ## 0.2.0a2 (2026-12-25)

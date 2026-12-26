@@ -98,7 +98,7 @@ class Sorter:
     # ---- refinement
     def match(self, features=True, chunks=None, thr=None):
         m = Matcher(self.rec, self.W, self.TT, self.chans[self.pk], GRID, lambda i, z, f: self.motion.at(np.full(len(z), (i + f) * self.rec.STEP), z), self.depth, thr=thr or self.thr)
-        r = m.run(chunks, features=features, spill=self.spill); r["st"] += Dt.PRE - int(np.argmax(np.abs(self.W[0]))); return r
+        return m.run(chunks, features=features, spill=self.spill)
 
     def refit(self, r, relocate=True):
         """Re-estimate templates from cleaned features; recentre channel sets when the peak moved."""

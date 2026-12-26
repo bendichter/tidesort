@@ -129,3 +129,33 @@ def test_spilled_features(tmp_path):
     v = s[k]; y = x[k]; assert len(v) == k.sum() and np.array_equal(v[np.array([5, 1])], y[[5, 1]])
     import pickle; old = pickle.dumps(s); open(tmp_path / "f", "ab").write(b"abc")  # a saved state, then an interrupted append
     v[np.array([2, 9])] = 1.0; assert np.array_equal(pickle.loads(old)[np.arange(50)], x); y[[2, 9]] = 1.0; assert np.array_equal(v[np.arange(len(v))], y)
+
+
+@pytest.mark.parametrize("shift", [0, 1, 4])
+def test_spike_times_do_not_depend_on_the_peak_of_the_first_component(tmp_path, shift):
+    """Matching reports the time of sample PRE of the spike window, also when the first component peaks elsewhere."""
+    from tidesort.detect import NT, PRE
+    from tidesort.preprocess import Recording
+    from tidesort.sort import GRID, Sorter
+    fs, n = 30000, 120000
+    geom = np.stack([np.zeros(8), np.arange(8) * 20.0], 1)
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((n, 8)) * 30
+    t = np.arange(NT) - PRE - shift
+    w = -np.exp(-(t / 5.0) ** 2)
+    times = np.arange(3000, n - 3000, 2500)
+    for s in times:
+        x[s - PRE:s - PRE + NT, 4] += 900 * w
+    np.round(x).astype("int16").tofile(tmp_path / "x.bin")
+    rec = Recording(str(tmp_path / "x.bin"), geom, device=torch.device("cpu"), temporal_whiten=False)
+    y = np.concatenate([rec.chunk(i).numpy()[rec.PAD:-rec.PAD] for i in range(rec.n_chunks)])
+    m = np.mean([y[s - PRE:s - PRE + NT] for s in times], 0)  # whitened mean waveform (NT, C)
+    u, s_, v = np.linalg.svd(m.T, full_matrices=False)
+    W = v[:3].astype("f4")
+    assert abs(np.argmax(np.abs(W[0])) - PRE - shift) <= 1
+    sorter = Sorter(rec, log=lambda *a: None)
+    sorter.W, sorter.pk, sorter.depth = W, np.array([4]), np.array([80.0], "f4")
+    sorter.motion = type("Still", (), {"at": staticmethod(lambda t, z: np.zeros(len(z)))})()
+    sorter.TT = np.repeat((m[:, sorter.chans[4]].T @ W.T)[None, None], len(GRID), 1).astype("f4")
+    got = np.sort(sorter.match(features=False)["st"])
+    assert len(got) == len(times) and np.abs(got - times).max() <= 1 and abs(np.median(got - times)) < 1
