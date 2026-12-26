@@ -84,7 +84,7 @@ These results are for version 0.2.0a1 on 123 recordings from [SpikeForest](https
 | Paired, 16 or more channels | 60 | **22** | 18 | 19 |
 | Paired, 4 channels | 3 | 0 | 0 | 0 |
 
-**tidesort is not suited to recordings with 4 channels.** The other two sorters find many more neurons there. Version 0.2.0a1 also failed on 16 of the 123 recordings, and each failure counts as an accuracy of 0. Later versions complete all of them. The hybrid recordings contain the same neurons in several channel layouts, so the rows are not independent of each other. The [protocol and full results](https://github.com/bendichter/tidesort/blob/main/bench/SPIKEFOREST.md) include the fixed versions and all settings.
+**tidesort is weak on recordings with 4 channels.** Part of the cause was an error that is fixed in version 0.2.0a6, which finds 37 of the 69 hybrid neurons with 4 channels. Lupin finds 62, so use Lupin for such recordings. The error was found with these recordings, so the 37 is not an independent result. Version 0.2.0a1 also failed on 16 of the 123 recordings, and each failure counts as an accuracy of 0. Later versions complete all of them. The hybrid recordings contain the same neurons in several channel layouts, so the rows are not independent of each other. The [protocol and full results](https://github.com/bendichter/tidesort/blob/main/bench/SPIKEFOREST.md) include the fixed versions and all settings.
 
 ### Speed
 

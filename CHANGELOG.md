@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0a6 (2026-12-25)
+
+- Units are now merged on probes with fewer than 8 channels. In earlier versions, two units were compared only when they shared at least 8 channels, so on these probes nothing was merged and most neurons were split.
+- Results on probes with 8 or more channels do not change.
+
 ## 0.2.0a5 (2026-12-25)
 
 - Neurons that fire in bursts are no longer split when the later spikes of a burst are smaller and wider than the first. Such units are now joined at the end.

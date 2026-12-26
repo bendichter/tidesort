@@ -26,7 +26,7 @@ def _pair_job(ks, TG, ch, z, nrg, occ, n, SH, max_d, nc):
         out = []; inv = np.full(nc, -1); inv[ch[k]] = np.arange(ch.shape[1])
         for j in k + 1 + np.flatnonzero((np.abs(z[k] - z[k + 1:]) <= 220) & (n[k + 1:] > 0)) if n[k] else ():
             j = int(j); m = inv[ch[j]]; b = np.flatnonzero(m >= 0); a = m[b]
-            if len(a) < 8: continue
+            if len(a) < min(8, ch.shape[1]): continue
             Tk, Tj = TG[k][:, a], TG[j][:, b]; ek, ej = (Tk ** 2).sum((1, 2)), (Tj ** 2).sum((1, 2))
             if min(ek[c0] / nrg[k][c0] ** 2, ej[c0] / nrg[j][c0] ** 2) < 0.5: continue  # what they share is only a small part of one of them
             ek, ej = ek + 1e-6, ej + 1e-6; Hg = np.einsum("glp,glq->gpq", Tj, Tk); w = np.sqrt(occ[k] * occ[j]); w = w / w.sum(); H = np.einsum("g,gpq->pq", w, Hg); nk, nj = (w * ek).sum(), (w * ej).sum(); nm = np.sqrt(min(nk, nj)); mx = max(max_d, 0.42 * nm)  # compare where both were observed

@@ -105,8 +105,25 @@ The rules were developed on simulated neurons and then changed twice after looki
 - Simulated pairs in which one neuron drives the other with 30% of its spikes stayed separate. With 60% and almost equal waveforms, one pair was joined in a recording of 60 seconds.
 - On sections of five tuning recordings (200 or 300 seconds, 511 known neurons), the scores did not change. Two pairs were joined, both real neurons without ground truth. In those pairs, 93% and 84% of the spikes of one unit followed a spike of the other. This check ran before the rule for small leading units was added.
 
+### Probes With Few Channels
+
+In the SpikeForest test, 0.2.0a1 found 8 of 69 hybrid neurons on recordings with 4 channels. Two units were compared for merging only when they shared at least 8 channels, which is impossible there. The limit is now 8 or the number of channels in a template, whichever is smaller.
+
+On simulated recordings with 4 channels, the number of neurons with an accuracy of at least 0.8 rose from 8 to 12 of 15. All 21 SpikeForest recordings with 4 channels were then sorted once with 0.2.0a5 and once with the fix:
+
+| Recordings | Neurons | 0.2.0a1 | 0.2.0a5 | 0.2.0a6 | Kilosort4 | Lupin |
+|---|---|---|---|---|---|---|
+| Hybrid without drift | 30 | 4 (0.57) | 15 (0.75) | 23 (0.86) | 18 (0.75) | 30 (0.99) |
+| Hybrid with drift | 39 | 4 (0.56) | 11 (0.69) | 14 (0.74) | 10 (0.63) | 32 (0.88) |
+| Paired | 3 | 0 (0.00) | 0 (0.17) | 0 (0.07) | 0 (0.18) | 0 (0.14) |
+
+Each cell has the number of neurons with an accuracy of at least 0.8, and the mean accuracy in brackets. Kilosort4 and Lupin ran without drift correction, which was their better setting for the hybrids. In one paired recording, `paired-english-m26-190524-100859-cell2`, the new version finds no units. All units there are close to the noise level, and the only unit of 0.2.0a5 had an accuracy of 0.25.
+
+Sorting without motion correction was also tried on simulated recordings with 4 channels. It was not clearly better, so motion correction stays on.
+
 ## Known Gaps
 
+- On recordings with 4 channels, tidesort finds far fewer neurons than Lupin. The remaining cause is not known.
 - A neuron with a varying waveform is still split when the recording has too few of its spikes to exclude two separate neurons.
 - Lupin has been compared on the MEArec and SpikeForest recordings only, and KIASORT has not been compared.
 - There is no test by people who curate spike sorting.

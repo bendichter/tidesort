@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tidesort"
-version = "0.2.0a5"
+version = "0.2.0a6"
 description = "Drift-aware spike sorter for high-density probes (research prototype, written by an AI model)"
 readme = "README.md"
 requires-python = ">=3.11"
