@@ -85,6 +85,8 @@ In the SpikeForest recording described above, the number of spikes that 0.2.0a3 
 
 The fix was developed on simulated noise and then compared with 0.2.0a3 on tuning recordings. In a simulation with 5,453 true spikes, 0.2.0a3 found 58,989 spikes in 53 units, and the new version found 5,453 in the 12 true units. On three 40-second pieces of real tuning recordings with added units, the new version found 65 of 81 units, and 0.2.0a3 found 61. In one of the three pieces the mean accuracy was slightly lower (0.870, compared with 0.878). In a simulation with weak neurons and bursts of noise shared between channels, about 3% of the true spikes were missed.
 
+The finished version was then run once on three SpikeForest recordings, and nothing was changed afterwards. In the recording described above, the accuracy for the known neuron rose from 0.69 to 0.78, and the number of spikes fell from 1.64 million to 1.29 million. In `paired-boyden32c-915-10-1`, the accuracy fell from 0.86 to 0.81: precision rose from 0.90 to 0.95, but recall fell from 0.96 to 0.85. Most of the missing spikes were found but assigned to other units. The third recording gave the same result as before.
+
 ## Known Gaps
 
 - Lupin has been compared on the MEArec recordings only, and KIASORT has not been compared.
@@ -94,6 +96,7 @@ The fix was developed on simulated noise and then compared with 0.2.0a3 on tunin
 - The baselines ran on Apple hardware with the changes described above. One Kilosort4 recording was repeated on the CPU, without the changes for the Apple GPU, and gave 30 well-detected units, compared with 26 on the GPU. The nearest-neighbor search was replaced in both cases.
 - All benchmarks ran on Apple hardware. Automated tests sort a small simulated recording on the CPU, on Linux and macOS. CUDA has not been tested, and no full-length recording has been sorted on the CPU.
 - The cause of the 195 false units on the fast-drift simulation has not been investigated.
+- In the noisy SpikeForest recording described above, tidesort still finds about three times as many spikes as Kilosort4, also when the noise is low. The cause is not known.
 - When most neurons around a channel fire at about 100 Hz at the same time, their spikes raise the measured noise level, and weak spikes can be missed there.
 - The code is dense and has few comments.
 
