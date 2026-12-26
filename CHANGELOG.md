@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The MEArec results for Lupin are corrected. They came from a different set of recordings. The README of versions 0.2.0a1 to 0.2.0a6 has the wrong numbers.
+
 ## 0.2.0a6 (2026-12-25)
 
 - Units are now merged on probes with fewer than 8 channels. In earlier versions, two units were compared only when they shared at least 8 channels, so on these probes nothing was merged and most neurons were split.

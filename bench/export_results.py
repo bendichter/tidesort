@@ -1,4 +1,4 @@
-"""export_results.py <ks4sim folder> <mearec folder> <out> [folder with lupin_main.out]: the scores behind the README tables, as small text files"""
+"""export_results.py <ks4sim folder> <mearec folder> <out>: the scores behind the README tables, as small text files"""
 import csv, json, os, re, sys
 import numpy as np
 sys.path.insert(0, "bench")
@@ -16,7 +16,6 @@ if __name__ == "__main__":
     for f, t in (("tide_v1.out", "tidesort"), ("ks4.out", "kilosort4"), ("dart.out", "dartsort")):
         for l in open(f"{M}/{f}"):
             if "{" in l: R.append(dict(recording=re.search(r"/(\w+_\d+)/", l).group(1), sorter=t, **({"nblocks": int(l.split()[2])} if t == "kilosort4" else {}), **json.loads(l[l.index("{"):l.rindex("}") + 1])))
-    L = f"{sys.argv[4]}/lupin_main.out" if len(sys.argv) > 4 else ""  # Lupin ran on the same recordings later, with and without motion correction
-    for l in open(L) if L else ():
-        if "{" in l and not l.startswith("try"): R.append(dict(recording=l.split()[0], sorter="lupin", motion_correction=l.split()[2] == "1", **json.loads(l[l.index("{"):l.rindex("}") + 1])))
+    for l in open(f"{M}/lupin_main.out"):  # Lupin ran later, with and without motion correction
+        if "{" in l: assert os.path.realpath(l.split()[3]).startswith(os.path.realpath(M) + os.sep), "Lupin was run on recordings from another folder: " + l.split()[3]; R.append(dict(recording=l.split()[0], sorter="lupin", motion_correction=l.split()[2] == "1", **json.loads(l[l.index("{"):l.rindex("}") + 1])))
     json.dump(R, open(o + "/mearec.json", "w"), indent=1); print(len(S), "summaries", len(U), "unit rows", len(R), "MEArec rows")

@@ -121,6 +121,12 @@ Each cell has the number of neurons with an accuracy of at least 0.8, and the me
 
 Sorting without motion correction was also tried on simulated recordings with 4 channels. It was not clearly better, so motion correction stays on.
 
+### Wrong Recordings for Lupin
+
+The first published MEArec results for Lupin came from the wrong recordings. As described under [Tuning](#tuning), the first set of nine recordings was replaced before testing, but its folder was kept. Lupin was added later and ran on that folder. tidesort, Kilosort4 and DARTsort ran on the test set. The mistake was found on 2026-12-25 while the recordings were prepared for another run.
+
+Lupin was run again on the test set with the same version and settings. It found 465 of 576 units. The wrong number was 456. Without motion it found 181 of 192 units, more than the 177 of tidesort. `bench/export_results.py` now stops when results come from another folder.
+
 ## Known Gaps
 
 - On recordings with 4 channels, tidesort finds far fewer neurons than Lupin. The remaining cause is not known.

@@ -56,18 +56,20 @@ Each recording has 64 channels and 64 units and lasts 10 minutes. Each cell give
 
 | Drift | Noise (µV) | tidesort | DARTsort | Lupin | Kilosort4 |
 |---|---|---|---|---|---|
-| None | 5 | 61 (0.97; 28) | **64** (0.99; 60) | 56 (0.90; 18) | 59 (0.95; 29) |
-| Zigzag | 5 | **60** (0.97; 48) | 34 (0.84; 106) | 49 (0.90; 37) | 28 (0.71; 112) |
-| Sudden steps | 5 | **63** (0.99; 43) | 15 (0.63; 57) | 44 (0.81; 26) | 14 (0.38; 83) |
-| None | 10 | **62** (0.97; 6) | **62** (0.97; 62) | 60 (0.96; 5) | 55 (0.87; 12) |
-| Zigzag | 10 | **59** (0.95; 27) | 47 (0.87; 41) | 51 (0.92; 15) | 41 (0.80; 52) |
-| Sudden steps | 10 | **61** (0.95; 27) | 35 (0.70; 58) | 52 (0.88; 22) | 34 (0.69; 48) |
-| None | 20 | 54 (0.84; 4) | **55** (0.88; 14) | 52 (0.85; 1) | 48 (0.75; 2) |
-| Zigzag | 20 | **53** (0.83; 4) | 43 (0.81; 16) | 46 (0.82; 3) | 36 (0.62; 6) |
-| Sudden steps | 20 | **56** (0.87; 23) | 29 (0.65; 34) | 46 (0.78; 10) | 28 (0.55; 15) |
-| **Total of 576** |  | **529** | 384 | 456 | 343 |
+| None | 5 | 61 (0.97; 28) | **64** (0.99; 60) | 62 (0.96; 11) | 59 (0.95; 29) |
+| Zigzag | 5 | **60** (0.97; 48) | 34 (0.84; 106) | 44 (0.86; 41) | 28 (0.71; 112) |
+| Sudden steps | 5 | **63** (0.99; 43) | 15 (0.63; 57) | 46 (0.88; 25) | 14 (0.38; 83) |
+| None | 10 | **62** (0.97; 6) | **62** (0.97; 62) | 60 (0.95; 8) | 55 (0.87; 12) |
+| Zigzag | 10 | **59** (0.95; 27) | 47 (0.87; 41) | 49 (0.92; 14) | 41 (0.80; 52) |
+| Sudden steps | 10 | **61** (0.95; 27) | 35 (0.70; 58) | 50 (0.85; 13) | 34 (0.69; 48) |
+| None | 20 | 54 (0.84; 4) | 55 (0.88; 14) | **59** (0.92; 6) | 48 (0.75; 2) |
+| Zigzag | 20 | **53** (0.83; 4) | 43 (0.81; 16) | 49 (0.81; 9) | 36 (0.62; 6) |
+| Sudden steps | 20 | **56** (0.87; 23) | 29 (0.65; 34) | 46 (0.80; 6) | 28 (0.55; 15) |
+| **Total of 576** |  | **529** | 384 | 465 | 343 |
 
-DARTsort is equal or slightly better when the probe does not move. Lupin is the closest to tidesort when the probe moves. tidesort leaves more false-positive units on drifting recordings than on most static ones.
+When the probe does not move, DARTsort and Lupin each find 181 of 192 units and tidesort finds 177. When it moves, tidesort finds 352 of 384 units, and Lupin is the closest with 284. tidesort leaves more false-positive units on drifting recordings than on most static ones.
+
+**Correction (2026-12-25).** The Lupin column was wrong until this date. Lupin had been run on a different set of nine recordings with the same design, which was made earlier and set aside before testing. It has now been run on the same recordings as the other sorters. Its total changed from 456 to 465, and it is now ahead of tidesort when the probe does not move. The other columns were correct.
 
 ### SpikeForest recordings
 
