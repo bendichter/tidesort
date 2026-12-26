@@ -26,7 +26,7 @@ def test_complete_sort_with_louder_noise(tmp_path):
     Sorter(rec).run(str(tmp_path / "out"))
     st1, cl1 = (np.load(tmp_path / "out" / f"{k}.npy") for k in ("spike_times", "spike_clusters"))
     assert (score(st, cl, st1, cl1)["score"] >= 0.8).all()
-    assert len(np.unique(cl1)) <= len(units) + 1  # an echo of a real unit can remain; it is not caused by the noise
+    assert len(np.unique(cl1)) <= len(units) + 1  # on the CPU one extra unit remains: a delayed echo of a real unit, with 1% of its spikes in the loud periods
     assert loud[st1].sum() < 1.2 * loud[st].sum()
     level = rec.level.mean(0)
     k = loud[(np.arange(len(level)) * rec.hop + rec.hop // 2).clip(0, len(x) - 1)]
