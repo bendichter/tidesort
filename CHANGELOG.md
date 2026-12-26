@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0a3 (unreleased)
+## 0.2.0a3 (2026-12-25)
 
 - Recordings with large artifacts no longer use up the memory of the computer. In 0.2.0a2 and earlier versions, artifacts became units, their templates grew without limit, and a later step could then ask for hundreds of gigabytes.
 - Artifacts are now left out before sorting, on the affected channels only. The program reports the fraction of the signal that was left out, and saves it in `time.json` as `artifact_fraction`. No spikes are reported there. `Recording(..., blank=False)` turns this off.
