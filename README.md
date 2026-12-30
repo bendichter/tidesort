@@ -5,7 +5,15 @@
   </picture>
 </h1>
 
-A drift-aware spike sorter for high-density probes, benchmarked against Kilosort4 and DARTsort.
+<p align="center">
+  <a href="https://github.com/bendichter/tidesort/actions/workflows/tests.yml"><img src="https://github.com/bendichter/tidesort/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://codecov.io/gh/bendichter/tidesort"><img src="https://codecov.io/gh/bendichter/tidesort/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://pypi.org/project/tidesort/"><img src="https://img.shields.io/pypi/v/tidesort" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/tidesort/"><img src="https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fbendichter%2Ftidesort%2Fmain%2Fpyproject.toml" alt="Python versions"></a>
+  <a href="https://github.com/bendichter/tidesort/blob/main/LICENSE"><img src="https://img.shields.io/github/license/bendichter/tidesort" alt="License"></a>
+</p>
+
+A drift-aware spike sorter for high-density probes, benchmarked against Kilosort4, DARTsort and Lupin.
 
 > **An AI model wrote this software.** Claude, made by Anthropic, designed the method, wrote the code and ran the benchmarks, starting from a one-sentence request. The code has not been through human review. [DEVELOPMENT.md](https://github.com/bendichter/tidesort/blob/main/DEVELOPMENT.md) describes how it was made, what it was tuned on and what has not been checked.
 
