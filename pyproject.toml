@@ -24,7 +24,7 @@ dependencies = ["numpy", "scipy", "torch", "numba", "joblib", "scikit-learn", "g
 
 [project.optional-dependencies]
 bench = ["spikeinterface", "MEArec", "h5py"]
-test = ["pytest"]
+test = ["pytest", "pytest-cov"]
 
 [project.urls]
 Repository = "https://github.com/bendichter/tidesort"
@@ -37,3 +37,9 @@ packages = ["tidesort"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["tidesort"]
+
+[tool.coverage.report]
+exclude_also = ["@njit"]  # numba compiles these functions, so coverage cannot see them run. They are left out of the percentage
