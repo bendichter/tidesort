@@ -1,4 +1,9 @@
-# tidesort
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/bendichter/tidesort/main/docs/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/bendichter/tidesort/main/docs/logo.svg" alt="tidesort" width="330">
+  </picture>
+</h1>
 
 A drift-aware spike sorter for high-density probes, benchmarked against Kilosort4 and DARTsort.
 
