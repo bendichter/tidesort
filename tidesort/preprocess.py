@@ -1,4 +1,5 @@
 """Streaming preprocessing: high-pass, common reference, temporal + local spatial whitening estimated from quiet samples."""
+import hashlib
 import numpy as np
 import torch
 from scipy.ndimage import label
@@ -40,7 +41,15 @@ class Recording:
         self.Wh = None
         self.near = np.linalg.norm(self.geom[:, None] - self.geom[None], axis=-1) < 100; self.blank = blank; self.level, self.hop = None, 1500  # local noise level per channel and window (set by the sorter)
         self.masked = {}  # chunk: fraction left out as artifacts
+        self.settings = dict(cmr=cmr, temporal_whiten=temporal_whiten, hp=hp, cov=cov, blank=blank, preprocessing_seed=seed)
         self.cov = cov; self._fit(temporal_whiten, np.random.default_rng(seed))
+
+    def identity(self, pieces=128, rows=1000):
+        """What tells this recording from others: its size, format and geometry, and a hash of evenly spaced pieces of its data.
+        Reading all of a long recording would take too long, so a change between the pieces is not noticed."""
+        h = hashlib.sha256()
+        for a in np.unique(np.linspace(0, max(0, self.n - rows), pieces).astype(int)): h.update(np.ascontiguousarray(self.raw[a:a + rows]).tobytes())
+        return dict(samples=self.n, file_channels=self.nfile, dtype=str(self.raw.dtype), sampling_rate=float(self.fs), geometry=hashlib.sha256(self.geom.tobytes()).hexdigest(), data=h.hexdigest())
 
     def read(self, i):
         a = i * self.STEP - self.PAD; b = a + self.NFFT
@@ -75,16 +84,18 @@ class Recording:
     def _fit(self, tw, rng, n_seg=16):
         d = np.linalg.norm(self.geom[:, None] - self.geom[None], axis=-1)
         near = d < 60
-        ids = np.unique(np.linspace(1, max(1, self.n_chunks - 2), n_seg).astype(int)).clip(0, self.n_chunks - 1)
-        segs = [self.chunk(i).cpu().numpy()[self.PAD:self.PAD + 30000] for i in ids]
+        ids = np.unique(np.linspace(1, self.n_chunks - 2, n_seg).astype(int)) if self.n_chunks > 2 else np.arange(self.n_chunks)
+        size = lambda i: min(30000, self.n - i * self.STEP)  # recorded samples: what follows the end of the recording is padding
+        ids = [i for i in ids if size(i) == 30000] or [0]; segs = [self.chunk(i).cpu().numpy()[self.PAD:self.PAD + size(i)] for i in ids]
         L = 40
         if tw:
             ac = np.zeros(L + 1); 
             for x in segs:
-                q = self._quiet(x, near); y = np.where(q, x, 0); y = y / (x.std(0) if q.all() else np.maximum(y.std(0), 1e-6))
+                q = self._quiet(x, near); y = np.where(q, x, 0); y = y / np.maximum(x.std(0) if q.all() else y.std(0), 1e-6)
                 for k in range(L + 1):
                     m = q[k:] & q[:len(q) - k]
                     ac[k] += (y[k:] * y[:len(y) - k]).sum() / max(1, m.sum())
+            if not ac[0] > 0: raise ValueError("The recording has no signal: every channel is constant in the parts that were examined.")
             r = ac / ac[0] * np.hanning(2 * L + 3)[L + 1:-1]
             full = np.zeros(self.NFFT); full[:L + 1] = r; full[-L:] = r[1:][::-1]
             S = np.fft.rfft(full).real; S = np.maximum(S, 0.03 * S.max())
@@ -92,7 +103,7 @@ class Recording:
             w = np.zeros(self.NFFT); hw = np.hanning(2 * L + 3)[L + 1:-1]; w[:L + 1] = hw; w[-L:] = hw[1:][::-1]
             g = np.fft.rfft(h * w).real
             self.H = torch.tensor(self.hp * g / np.sqrt((g ** 2).mean()), dtype=torch.float32, device=self.dev)[:, None]
-            segs = [self.chunk(i).cpu().numpy()[self.PAD:self.PAD + 30000] for i in ids]
+            segs = [self.chunk(i).cpu().numpy()[self.PAD:self.PAD + size(i)] for i in ids]
         C = np.zeros((self.nc, self.nc)); N = np.zeros_like(C)
         for x in segs:
             q = self._quiet(x, near).astype("f4"); y = x * q
@@ -101,7 +112,9 @@ class Recording:
         for c in range(self.nc):  # local ZCA
             j = np.argsort(d[c], kind="stable")[:32]
             e, v = np.linalg.eigh(C[np.ix_(j, j)]); e = np.maximum(e, 1e-3 * e.max())
-            W[j, c] = v @ (v[0] / np.sqrt(e))
+            W[j, c] = v @ (v[0] / np.sqrt(np.maximum(e, 1e-12)))
         s = np.zeros(self.nc); k = 0
         for x in segs[::4]: s += np.median(np.abs(x @ W), 0) / 0.6745; k += 1
-        self.Wh = torch.tensor(W / (s / k), dtype=torch.float32, device=self.dev)
+        s /= k; dead = ~(s > 1e-3 * np.median(s))  # channels without a signal get no gain, not an infinite one
+        if dead.all() or not np.isfinite(W[:, ~dead]).all(): raise ValueError("The noise level of the recording could not be measured.")
+        self.Wh = torch.tensor(np.where(dead, 0, W / np.where(dead, 1, s)), dtype=torch.float32, device=self.dev)
