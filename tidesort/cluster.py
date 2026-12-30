@@ -31,8 +31,9 @@ def _ccg(a, b, near, w0, w1):
     return n0, n1
 
 
-def refractory(a, b, near=45, dead=0, w0=600, w1=3000):
-    """(ratio of central to shoulder rate, expected central count) for two sorted spike trains."""
+def refractory(a, b, fs=30000, near=1.5, dead=0, w0=20.0, w1=100.0):
+    """(ratio of central to shoulder rate, expected central count) for two sorted spike trains. Windows in ms."""
+    near, dead, w0, w1 = (round(t * fs / 1000) for t in (near, dead, w0, w1))
     n0, n1 = _ccg(a, b, near, w0, w1); exp = n1 / (2 * (w1 - w0)) * (2 * near + 1 - 2 * dead)
     return n0 / max(exp, 1e-9), exp
 

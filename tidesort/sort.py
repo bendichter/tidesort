@@ -5,10 +5,11 @@ import numpy as np
 import torch
 from scipy.stats import poisson
 from joblib import Parallel, delayed
-from . import cluster as Cl, detect as Dt, motion as Mo, templates as Tp
+from . import __version__, cluster as Cl, detect as Dt, motion as Mo, templates as Tp
 from .match import Matcher, Spilled, subtract
 from .preprocess import Recording
 
+STATE = 1  # raise this when the meaning of saved detections or checkpoints changes
 BINS = np.arange(-40, 41, 2.0); GRID = np.arange(-40, 40.5, 1.0)
 
 
@@ -41,23 +42,41 @@ class Sorter:
     def __init__(self, rec, log=print, min_spikes=40, seed=0, thr=20.0, floor=5.4):
         self.floor = floor  # units whose median spike score (in noise s.d.) is below this are mostly threshold crossings of noise: not in the output
         self.rec, self.min_spikes, self.seed, self.thr = rec, min_spikes, seed, thr; self.t0 = time.time(); self._log = log
-        self.left_out = 0.0; self.quiet = False  # too few spikes to learn their shapes in the usual way (set by detect)
+        self.iters = 8; self.left_out = 0.0; self.quiet = False  # too few spikes to learn their shapes in the usual way (set by detect)
         self.mid = None; self.spill = None  # file for the features of very long recordings (set by run)
         self.chans = Tp.neighbors(rec.geom); self.rng = np.random.default_rng(seed)
 
     def log(self, *a): self._log(f"[{time.time() - self.t0:6.1f}s]", *a, flush=True) if self._log is print else self._log(*a)
 
+    def manifest(self, **settings):
+        """What saved results depend on: the recording, the settings and the version. The device is not included."""
+        return json.loads(json.dumps(dict(version=__version__, state=STATE, **self.rec.identity(), **self.rec.settings, seed=self.seed, **settings), default=float))
+
     # ---- initial stage
+    def load_detections(self, cache, manifest):
+        """Restore everything that detection sets. False when the file is missing or belongs to another recording, version or settings."""
+        if not os.path.exists(cache + ".npz"): return False
+        with np.load(cache + ".npz") as z:
+            old = json.loads(str(z["manifest"])) if "manifest" in z.files else {}; d = [k for k in manifest if old.get(k) != manifest[k]]
+            if d: self.log(f"saved detections are not used, and will be replaced. Different: {', '.join(d)}"); return False
+            self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.rec.level = z["level"]; self.quiet = self.rec.quiet = bool(z["quiet"]); self.left_out = float(z["left_out"])
+        self.F = np.load(cache + "_F.npy", mmap_mode="r"); self.log("saved detections", len(self.st)); return True
+
+    def save_detections(self, cache, manifest):
+        """The .npz file is written last, so it never describes features that are incomplete or from another run."""
+        if os.path.exists(cache + ".npz"): os.remove(cache + ".npz")
+        np.save(cache + "_F.npy", self.F); np.savez(cache + ".tmp.npz", W=self.W, U=self.U, st=self.st, ch=self.ch, pos=self.pos, amp=self.amp, level=self.rec.level, quiet=self.quiet, left_out=self.left_out, manifest=json.dumps(manifest)); os.replace(cache + ".tmp.npz", cache + ".npz")
+
     def detect(self, thr=6.0, cache=None):
-        if cache and os.path.exists(cache + ".npz"):
-            z = np.load(cache + ".npz"); self.W, self.U, self.st, self.ch, self.pos, self.amp = (z[k] for k in ("W", "U", "st", "ch", "pos", "amp")); self.F = np.load(cache + "_F.npy", mmap_mode="r"); return
+        manifest = self.manifest(detection_threshold=thr) if cache else None
+        if cache and self.load_detections(cache, manifest): return
         self.rec.level = Dt.noise_levels(self.rec); q = float((self.rec.level > 1).mean()); self.log(f"noise raised in {100 * q:.1f}% of the recording") if q else None
         self.W, self.U = Dt.learn_basis(self.rec, seed=self.seed); self.quiet = self.rec.quiet; det = Dt.Detector(self.rec, self.W, self.U, self.chans, thr); r = []
         for i, x in Dt.prefetch(self.rec.read, range(self.rec.n_chunks)):
             st, ch, sc, F = det.detect(i, torch.nn.functional.conv1d(self.rec.chunk(i, x).T[:, None], det.wt)); pos, amp = Dt.locate(F, self.chans, ch, self.rec.geom, self.rec.dev); r.append((st, ch, pos, amp, Dt.half(F)))
         self.st, self.ch, self.pos, self.amp, self.F = (np.concatenate(x) for x in zip(*r)); self.log("detected", len(self.st)); self.left_out = sum(self.rec.masked.values()) / self.rec.n_chunks
         if self.left_out: self.log(f"artifacts: {100 * self.left_out:.2f}% of the signal left out")
-        if cache: np.savez(cache + ".npz", W=self.W, U=self.U, st=self.st, ch=self.ch, pos=self.pos, amp=self.amp); np.save(cache + "_F.npy", self.F)
+        if cache: self.save_detections(cache, manifest)
 
     def register(self, idx, delta, center):
         """Features of spikes idx interpolated to zero displacement on the channels around `center`."""
@@ -124,7 +143,7 @@ class Sorter:
             n = np.bincount(lab); big = np.argsort(-n); main = big[0]; out = []
             for b in big[1:]:  # a part that shares refractoriness with the rest is the same neuron
                 if n[b] < self.min_spikes: continue
-                q, x = Cl.refractory(r["st"][j[lab == b]], r["st"][j[lab == main]])
+                q, x = Cl.refractory(r["st"][j[lab == b]], r["st"][j[lab == main]], self.rec.fs)
                 if x > 8 and q < 0.15: continue
                 out.append(j[lab == b])
             return out
@@ -163,7 +182,7 @@ class Sorter:
                 s = s if f == 1 else rg.choice(s, max(min(30, len(s)), int(f * len(s))), False); gi = np.clip(np.round(r["d"][s] - g[0]), 0, len(g) - 1).astype(int)
                 Tk, Tj = self.TT[k][gi][:, a], self.TT[j][gi][:, b] @ SH[q]; w = Tk - Tj; F = r["F"][s][:, c].astype("f4"); F = F if M is None else F @ M
                 pr.append(((F - (Tk + Tj) / 2) * w).sum((1, 2)) / np.sqrt((w ** 2).sum((1, 2)) + 1e-9))
-            v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q)); return D, k, j, q, v, rf, x, co, nm, close, self._time_overlap(r['st'][sk], r['st'][sj])
+            v = Cl.valley(np.concatenate(pr))[0]; rf, x = Cl.refractory(r["st"][sk], np.sort(r["st"][sj] - q), self.rec.fs); return D, k, j, q, v, rf, x, co, nm, close, self._time_overlap(r['st'][sk], r['st'][sj])
         with ThreadPoolExecutor(12) as ex: T = list(ex.map(test, C))
         self.pairs = T; used = np.zeros(K, bool); nm = 0
         part = {}  # best partner among pairs that are active at different times
@@ -203,12 +222,13 @@ class Sorter:
             return False
         with ThreadPoolExecutor(12) as ex: return np.array(list(ex.map(one, range(K))), bool)
 
-    def rejoin(self, r, near=30, lo=60, hi=450, frac=0.25, cos=0.8, max_shift=5):
+    def rejoin(self, r, near=1.0, lo=2.0, hi=15.0, frac=0.25, cos=0.8, max_shift=5):
         """Join the parts of neurons whose waveform varies. Returns the number of joins.
         1. Parts with nearly the same waveform at the same place that never fire together, although chance predicts it. They share a refractory period.
         2. Different spikes of the same bursts. In a burst, the later spikes can be so much smaller and wider that they form a unit of their own.
         Signs of the second case: many spikes of one unit (a quarter) come 2-15 ms after a spike of the other, or half of the other's spikes are followed by one, few are in the opposite order, and the two almost never fire within 1 ms.
         A neuron that drives a neighbor looks similar, but the driven neuron also fires on its own, and then the two do fire together at the rate expected by chance."""
+        near, lo, hi, f0, f1 = (round(t * self.rec.fs / 1000) for t in (near, lo, hi, 20, 100))  # ms to samples
         T = self.TT[:, len(GRID) // 2]; W = self.W; nt = W.shape[1]; z = self.rec.geom[self.pk]; SH = []; m = 0
         for q in range(-max_shift, max_shift + 1): w = np.zeros_like(W); w[:, max(0, q):nt + min(0, q)] = W[:, max(0, -q):nt - max(0, q)]; SH.append(w @ W.T)
         def like(k, j):
@@ -223,10 +243,10 @@ class Sorter:
             """j follows k: the share of j's spikes with a spike of k shortly before, minus the share with one shortly after. Or half of the same difference for k's spikes and what follows them, when k is small."""
             a, b = st[k], st[j]
             if L[k, j] == 3:
-                q, x = Cl.refractory(a, b)
+                q, x = Cl.refractory(a, b, self.rec.fs)
                 if q < 0.1 and poisson.cdf(round(q * x), x) < 0.001: return 1.0
             pre, post = count(a, b, -hi, -lo), count(a, b, lo, hi); exp = (pre.sum() + post.sum()) * (2 * near + 1) / (2 * (hi - lo + 1))
-            c = count(a, b, -near, near).sum(); far = (count(a, b, -3000, -600).sum() + count(a, b, 600, 3000).sum()) * (2 * near + 1) / 4802  # far: expected by chance, from 20-100 ms
+            c = count(a, b, -near, near).sum(); far = (count(a, b, -f1, -f0).sum() + count(a, b, f0, f1).sum()) * (2 * near + 1) / (2 * (f1 - f0 + 1))  # far: expected by chance, from 20-100 ms
             lead = (count(b, a, lo, hi) > 0).mean() - (count(b, a, -hi, -lo) > 0).mean()
             return max((pre > 0).mean() - (post > 0).mean(), lead / 2) if exp > 10 and c < 0.2 * exp and (c < 0.4 * far if far >= 6 else L[k, j] >= 2) else 0.0
         L = {(k, j): like(k, j) for k in range(len(T)) for j in np.flatnonzero((np.hypot(*(z - z[k]).T) < 60) & (n >= self.min_spikes)) if j != k and n[k] >= self.min_spikes}; P = {p: None for p, x in L.items() if x}
@@ -320,13 +340,17 @@ class Sorter:
 
     SKIP = ("rec", "_log", "spill", "mid", "pairs", "t0", "st", "ch", "pos", "amp", "F", "r")  # not needed between rounds
 
+    def run_manifest(self): return self.manifest(min_spikes=self.min_spikes, match_threshold=self.thr, floor=self.floor, iterations=self.iters, motion=self.motion_kw)
+
     def save_state(self, path, it, mid=None):
         """Everything the next round needs, so that a stopped run can continue (the file is only ever read back by this program)."""
-        with open(path + ".tmp", "wb") as f: pickle.dump(dict(it=it, mid=mid, elapsed=time.time() - self.t0, state={k: v for k, v in self.__dict__.items() if k not in self.SKIP}), f, protocol=5)
+        with open(path + ".tmp", "wb") as f: pickle.dump(dict(manifest=self.run_manifest(), it=it, mid=mid, elapsed=time.time() - self.t0, state={k: v for k, v in self.__dict__.items() if k not in self.SKIP}), f, protocol=5)
         os.replace(path + ".tmp", path)
 
     def load_state(self, path):
         with open(path, "rb") as f: d = pickle.load(f)
+        new, old = self.run_manifest(), d.get("manifest", {}); x = [f"{k} ({old.get(k, 'not saved')}, now {v})" for k, v in new.items() if old.get(k) != v]
+        if x: raise ValueError(f"The checkpoint {path} does not belong to this run. Different: {'; '.join(x)}. Use another path, or delete the file to start again.")
         self.__dict__.update(d["state"]); self.rec.level = Dt.noise_levels(self.rec); self.t0 = time.time() - d["elapsed"]; self.F = None; self.mid = d.get("mid"); self.log("continuing", f"in round {d['it']}, stage {self.mid['stage']}" if self.mid else f"after round {d['it']}"); return d["it"] if self.mid else d["it"] + 1
 
     def start(self, cache=None):
@@ -342,7 +366,7 @@ class Sorter:
         """The first iters - 2 rounds find units, on every `skip`-th chunk of long recordings; the last two use all the data."""
         skip = max(1, self.rec.n_chunks // 450); some = None if skip == 1 else range(skip // 2, self.rec.n_chunks, skip)
         if out: self.spill = out + ".features.tmp"
-        first = 0
+        first = 0; self.iters = iters
         if checkpoint and os.path.exists(checkpoint): first = self.load_state(checkpoint)
         else: self.start(cache)
         for it in range(first, iters):

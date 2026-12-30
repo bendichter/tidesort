@@ -1,0 +1,285 @@
+{
+ "published": {
+  "recordings": {
+   "none": {
+    "tidesort": {
+     "found": 592,
+     "found90": 587
+    },
+    "kilosort4": {
+     "found": 552,
+     "found90": 509
+    }
+   },
+   "med": {
+    "tidesort": {
+     "found": 590,
+     "found90": 583
+    },
+    "kilosort4": {
+     "found": 553,
+     "found90": 503
+    }
+   },
+   "high": {
+    "tidesort": {
+     "found": 590,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 514,
+     "found90": 448
+    }
+   },
+   "fast": {
+    "tidesort": {
+     "found": 585,
+     "found90": 573
+    },
+    "kilosort4": {
+     "found": 534,
+     "found90": 491
+    }
+   },
+   "step": {
+    "tidesort": {
+     "found": 574,
+     "found90": 562
+    },
+    "kilosort4": {
+     "found": 460,
+     "found90": 417
+    }
+   },
+   "stepNP2": {
+    "tidesort": {
+     "found": 586,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 523,
+     "found90": 474
+    }
+   },
+   "hyb_NYU37": {
+    "tidesort": {
+     "found": 89,
+     "found90": 80
+    },
+    "kilosort4": {
+     "found": 74,
+     "found90": 65
+    }
+   },
+   "hyb_ZFM01936": {
+    "tidesort": {
+     "found": 93,
+     "found90": 90
+    },
+    "kilosort4": {
+     "found": 87,
+     "found90": 78
+    }
+   }
+  },
+  "total": {
+   "units": 3800,
+   "tidesort": 3699,
+   "kilosort4": 3297,
+   "only_tidesort": 418,
+   "only_kilosort4": 16
+  }
+ },
+ "kilosort": {
+  "recordings": {
+   "none": {
+    "tidesort": {
+     "found": 592,
+     "found90": 587
+    },
+    "kilosort4": {
+     "found": 552,
+     "found90": 510
+    }
+   },
+   "med": {
+    "tidesort": {
+     "found": 590,
+     "found90": 583
+    },
+    "kilosort4": {
+     "found": 553,
+     "found90": 504
+    }
+   },
+   "high": {
+    "tidesort": {
+     "found": 590,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 514,
+     "found90": 449
+    }
+   },
+   "fast": {
+    "tidesort": {
+     "found": 585,
+     "found90": 573
+    },
+    "kilosort4": {
+     "found": 534,
+     "found90": 491
+    }
+   },
+   "step": {
+    "tidesort": {
+     "found": 574,
+     "found90": 562
+    },
+    "kilosort4": {
+     "found": 460,
+     "found90": 417
+    }
+   },
+   "stepNP2": {
+    "tidesort": {
+     "found": 586,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 523,
+     "found90": 475
+    }
+   },
+   "hyb_NYU37": {
+    "tidesort": {
+     "found": 89,
+     "found90": 80
+    },
+    "kilosort4": {
+     "found": 74,
+     "found90": 65
+    }
+   },
+   "hyb_ZFM01936": {
+    "tidesort": {
+     "found": 93,
+     "found90": 90
+    },
+    "kilosort4": {
+     "found": 87,
+     "found90": 78
+    }
+   }
+  },
+  "total": {
+   "units": 3800,
+   "tidesort": 3699,
+   "kilosort4": 3297,
+   "only_tidesort": 418,
+   "only_kilosort4": 16
+  }
+ },
+ "one_to_one": {
+  "recordings": {
+   "none": {
+    "tidesort": {
+     "found": 592,
+     "found90": 587
+    },
+    "kilosort4": {
+     "found": 552,
+     "found90": 509
+    }
+   },
+   "med": {
+    "tidesort": {
+     "found": 590,
+     "found90": 583
+    },
+    "kilosort4": {
+     "found": 553,
+     "found90": 503
+    }
+   },
+   "high": {
+    "tidesort": {
+     "found": 590,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 514,
+     "found90": 448
+    }
+   },
+   "fast": {
+    "tidesort": {
+     "found": 585,
+     "found90": 573
+    },
+    "kilosort4": {
+     "found": 534,
+     "found90": 491
+    }
+   },
+   "step": {
+    "tidesort": {
+     "found": 574,
+     "found90": 562
+    },
+    "kilosort4": {
+     "found": 460,
+     "found90": 417
+    }
+   },
+   "stepNP2": {
+    "tidesort": {
+     "found": 586,
+     "found90": 576
+    },
+    "kilosort4": {
+     "found": 523,
+     "found90": 474
+    }
+   },
+   "hyb_NYU37": {
+    "tidesort": {
+     "found": 89,
+     "found90": 80
+    },
+    "kilosort4": {
+     "found": 74,
+     "found90": 65
+    }
+   },
+   "hyb_ZFM01936": {
+    "tidesort": {
+     "found": 93,
+     "found90": 90
+    },
+    "kilosort4": {
+     "found": 87,
+     "found90": 78
+    }
+   }
+  },
+  "total": {
+   "units": 3800,
+   "tidesort": 3699,
+   "kilosort4": 3297,
+   "only_tidesort": 418,
+   "only_kilosort4": 16
+  }
+ },
+ "change_of_unit_scores": {
+  "tidesort": {
+   "largest": 0.0541,
+   "above_0_01": 8
+  },
+  "kilosort4": {
+   "largest": 0.1253,
+   "above_0_01": 29
+  }
+ }
+}

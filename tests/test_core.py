@@ -5,7 +5,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")); sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bench"))
 from tidesort import cluster as Cl, motion as Mo, templates as Tp
 from tidesort.preprocess import Recording
-from score import score
+from score import score, summary
 from simulate import np1_geometry
 
 
@@ -28,7 +28,7 @@ def _brute(st0, cl0, st1, cl1, dt=6):
     for u in np.unique(cl0):
         a = st0[cl0 == u]; s = -9
         for v in np.unique(cl1):
-            b = st1[cl1 == v]; n = (np.abs(b[:, None] - a[None]).min(1) <= dt).sum(); s = max(s, 1 - max(0, 1 - n / len(a)) - max(0, 1 - n / len(b)))
+            b = st1[cl1 == v]; n = (np.abs(a[:, None] - b[None]).min(1) <= dt).sum(); s = max(s, 1 - max(0, 1 - n / len(a)) - max(0, 1 - n / len(b)))
         best.append(s)
     return np.array(best)
 
@@ -38,12 +38,31 @@ def test_score_matches_brute_force():
     st1 = st0[k] + rng.integers(-8, 9, k.sum()); cl1 = np.where(rng.random(k.sum()) < .9, cl0[k], 9); assert np.allclose(score(st0, cl0, st1, cl1)["score"], _brute(st0, cl0, st1, cl1))
 
 
-def test_score_matches_kilosort_nmatch():
+def test_score_matches_kilosort_compare_recordings():
+    """The complete call of Kilosort's benchmark code, with duplicate, missed and adjacent spikes."""
     p = os.path.expanduser("~/dev/Kilosort/kilosort/bench.py")
     if not os.path.exists(p): pytest.skip("Kilosort checkout not available")
-    src = open(p).read(); a = src.index("@njit\ndef nmatch"); ns = {}; exec("import numpy as np\nfrom numba import njit\n" + src[a:src.index("def match_neuron")], ns)
-    rng = np.random.default_rng(2); a = np.unique(rng.integers(0, 10**6, 3000)); b = np.unique(a[rng.random(len(a)) < .9] + rng.integers(-7, 8)); n = ns["nmatch"](a, b, dt=6)[0]
-    r = score(a, np.zeros(len(a), int), b, np.zeros(len(b), int)); assert abs(r["M"][0, 0] - n) <= 0.002 * n
+    src = open(p).read(); ns = {"trange": range}; exec("import numpy as np\nfrom numba import njit\n" + src[src.index("@njit\ndef nmatch"):src.index("def load_GT")], ns)
+    rng = np.random.default_rng(2); st0 = np.sort(rng.integers(0, 10**5, 3000)); cl0 = rng.integers(0, 5, 3000); k = rng.random(3000) < .8
+    st1 = np.r_[st0[k] + rng.integers(-7, 8, k.sum()), st0[:900] + 2]; cl1 = np.r_[cl0[k], cl0[:900]]; o = np.argsort(st1, kind="stable"); st1, cl1 = st1[o], cl1[o]
+    f, miss, fpos, best, *_ = ns["compare_recordings"](st0, cl0, np.arange(5), st1, cl1, np.arange(5)); x = score(st0, cl0, st1, cl1)
+    assert np.allclose(x["score"], f) and np.allclose(x["fn"], miss) and np.allclose(x["fp"], fpos) and (x["best"] == best).all()
+
+
+def test_a_duplicate_spike_does_not_replace_a_missed_one():
+    z = np.zeros(2, int); r = score(np.array([100, 200]), z, np.array([100, 101]), z); assert r["score"] == [0.] and r["strict"] == [0.]
+    r = score(np.array([100, 200]), z, np.array([100, 101, 102]), np.zeros(3, int)); assert r["acc"][0] == 1 / 4  # one match, one miss, two false
+
+
+def test_strict_score_uses_each_spike_once():
+    z = np.zeros(2, int); r = score(np.array([100, 103]), z, np.array([101, 900]), z); assert r["score"] == [1.] and r["strict"] == [0.]
+    r = score(np.array([100, 108]), z, np.array([95, 103]), z); assert r["strict"] == [1.]
+
+
+def test_an_empty_sorting_is_scored():
+    z = np.empty(0, int); r = score(np.array([100, 200, 300]), np.array([0, 0, 1]), z, z)
+    assert r["score"].tolist() == [0, 0] and r["fn"].tolist() == [1, 1] and r["best"].tolist() == [-1, -1] and r["S"].shape == r["M"].shape == (2, 0)
+    assert summary(r, z, z) == dict(found=0, total=2, mean=0.0, found90=0, n_sorted=0, good=0, good_false=0)
 
 
 def test_perfect_and_disjoint():
@@ -91,7 +110,7 @@ def _pursue_pair(gap):
     for t, k in true: x[t:t + nt] += s[k]
     B = np.stack([np.correlate(x, u, "valid") for u in s]).astype("f4")
     G = np.stack([np.correlate(s[k], s[j], "full") for k in range(2) for j in range(2)]).astype("f4")  # correlation of j with a spike of k, by lag
-    st, cl, am, _ = _pursue(B, N, 100.0, np.full((2, 58), 6.0, "f4"), np.array([0, 2, 4]), np.array([0, 1, 0, 1], "i4"), G[None], np.zeros(1, int), T, nt, 64, 64 + 32 * 58, 5, 100)
+    st, cl, am, _ = _pursue(B, N, 100.0, np.full((2, 58), 6.0, "f4"), np.array([0, 2, 4]), np.array([0, 1, 0, 1], "i4"), G[None], np.zeros(58, int), np.zeros((1, 2, 1, 1), "f4"), np.zeros((2, 1), int), np.zeros((2, 1), "i4"), np.zeros((1, 1, 2 * nt - 1), "f4"), nt, 64, 64 + 32 * 58, 5, 100)
     return sorted(zip(st.tolist(), cl.tolist())), true, am
 
 

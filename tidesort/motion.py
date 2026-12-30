@@ -32,8 +32,8 @@ def estimate(st, depth, amp, rec, bin_s=2.0, dy=1.0, max_disp=50.0, win=250.0, s
             cc = torch.stack([torch.fft.irfft((X[t].conj()[None] * X).sum(1), n=nf, dim=1) for t in range(a, min(T, a + 32))])
             cc = torch.cat([cc[..., -M:], cc[..., :M + 1]], -1) / (nr[a:a + 32, None, None] * nr[None, :, None]); v, k = cc.max(-1)
             k0 = k.clamp(1, 2 * M - 1); g = lambda o: torch.gather(cc, 2, (k0 + o)[..., None])[..., 0]
-            off = 0.5 * (g(-1) - g(1)) / (g(-1) - 2 * g(0) + g(1)).clamp(max=-1e-6)
-            D[w, a:a + 32] = ((k0 + off - M) * dy).cpu().numpy(); Cw[w, a:a + 32] = v.cpu().numpy()  # raster(t2) shifted by D relative to t1
+            off = (0.5 * (g(-1) - g(1)) / (g(-1) - 2 * g(0) + g(1)).clamp(max=-1e-6)).clamp(-0.5, 0.5) * (k == k0)  # a parabola fits only around a maximum inside the search range. One at its end stays there: kept, because it is nearly right for jumps slightly beyond the range
+            D[w, a:a + 32] = ((k + off - M) * dy).cpu().numpy(); Cw[w, a:a + 32] = v.cpu().numpy()  # raster(t2) shifted by D relative to t1
     # Windows are solved in turn. Each is weighted by how well its own pairwise shifts agree, and pulled toward its neighbors,
     # so windows with few spikes (probe tip, outside the brain) follow the rest of the probe and cannot wander off alone.
     p = np.zeros((T, nw)); ii, jj = np.triu_indices(T, 1); lap = np.diag(np.r_[1., 2 * np.ones(T - 2), 1.]) - np.eye(T, k=1) - np.eye(T, k=-1); W0 = []

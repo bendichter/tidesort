@@ -98,11 +98,13 @@ On the KS042 hybrid (45 minutes, 384 channels), with no other sorter running on 
 - **Tuning data.** Tuning used recordings from `bench/simulate.py`, the KS042 hybrid (whole and in two sections), and one short MEArec recording.
 - **Test data.** The six [published simulations](https://janelia.figshare.com/articles/dataset/Simulations_from_kilosort4_paper/25298815), the NYU-37 and ZFM-01936 hybrids, and nine MEArec recordings with a new random seed were used for testing only. The medium-drift simulation had been sorted with Kilosort4 before the freeze, to check the baseline.
 - **Shared material.** The tuning simulator uses the same public waveform library as the published simulations. Units, positions, spike trains, drift and noise differ. The MEArec test recordings use the same template library as the tuning recording. The two hybrid recordings are therefore the most independent test.
-- **Score on the published recordings.** A unit counts as found when `1 - FP - FN >= 0.8`, with spikes matched within 0.2 ms. This is the definition in the [Kilosort4 paper](https://doi.org/10.1038/s41592-024-02232-7).
+- **Score on the published recordings.** A unit counts as found when `1 - FP - FN >= 0.8`, with spikes matched within 0.2 ms. This is the definition in the [Kilosort4 paper](https://doi.org/10.1038/s41592-024-02232-7). The table was made with a version of the score that could count a duplicate spike in place of a missed one. With the rule of Kilosort's own code, and with a stricter rule that uses each spike only once, all numbers of units found at 0.8 are the same ([`results/rescored.json`](https://github.com/bendichter/tidesort/blob/main/results/rescored.json)).
 - **Score on MEArec.** SpikeInterface compares each sorting with the ground truth, as in the [DARTsort preprint](https://doi.org/10.1101/2023.08.11.553023). A unit is well detected when its accuracy is at least 0.8.
 
 ## Limits
 
+- **Sudden probe movements of more than about 55 µm are not measured correctly.** The program compares the positions of spikes in pairs of 2-second periods, up to a shift of 50 µm. Slow movements can be larger in total.
+- **Only recordings sampled at 30 kHz have been benchmarked.** Time windows for firing statistics follow the sampling rate. The spike window (61 samples) and the shortest interval between two spikes of a unit during matching (20 samples) do not.
 - **The Kilosort4 baseline was not the stock version.** It was [commit `d596b6a`](https://github.com/bendichter/Kilosort/commit/d596b6a) of Ben Dichter's fork, which is two commits ahead of [MouseLand `0e07514`](https://github.com/MouseLand/Kilosort/commit/0e07514). Those commits compute one maximum in spike detection faster and are written to give the same result. `bench/run_ks4.py` also replaces some functions while Kilosort4 runs, so that it works on an Apple GPU. Stock Kilosort4 was not timed.
 - Kilosort4 and DARTsort ran on an Apple GPU or CPU, which neither project tests as its main platform. Kilosort4 reproduced its published medium-drift score (553 units here, 553 in its tutorial, 555 in its paper).
 - DARTsort 0.5.35 is described by its authors as not ready for production. It ran on the MEArec recordings only, because it was too slow here for the full-length recordings.
@@ -124,6 +126,8 @@ Sorter(rec).run("output_folder", checkpoint="output_folder.ckpt")
 
 The output folder holds `spike_times.npy` (samples), `spike_clusters.npy`, `amplitudes.npy` and `scores.npy`.
 
+The checkpoint lets a stopped run continue. Use a separate checkpoint file for each recording and each set of settings. The program refuses a checkpoint when the recording, the settings or the version differ. It recognizes a recording by its size, format, channel positions and samples of its data, so small edits to a file may not be noticed.
+
 ## Benchmark Scripts
 
 | Script in `bench/` | Purpose |
@@ -134,6 +138,7 @@ The output folder holds `spike_times.npy` (samples), `spike_clusters.npy`, `ampl
 | `run_dartsort.py`, `dart_queue.sh` | DARTsort baseline |
 | `mearec_recordings.py`, `simulate.py` | Generate recordings |
 | `export_results.py` | Writes the files in `results/` |
+| `rescore.py` | Compares three rules for matching spikes on the stored sorts |
 
 The shell scripts read the location of the data from `BENCH_DATA`, the Kilosort4 Python from `KILOSORT_PYTHON`, and the DARTsort environment from `DARTSORT_VENV`. The benchmark recordings are not included here. Many scripts in `bench/` are one-off diagnostics from development.
 

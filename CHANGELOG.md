@@ -4,6 +4,18 @@
 
 - The MEArec results for Lupin are corrected. They came from a different set of recordings. The README of versions 0.2.0a1 to 0.2.0a6 has the wrong numbers.
 
+An outside review of 0.2.0a6 found the following errors. All of them are corrected.
+
+- **Motion.** When two parts of a recording were shifted by more than the search range of 50 µm, the estimated displacement could become thousands of µm, and spikes were then lost. The estimate now stays inside the range. Sudden jumps of more than about 55 µm are still not measured correctly.
+- **Short recordings.** When a recording was slightly longer than 60,000 samples (2 seconds at 30 kHz), the noise was measured on padding, and all of the signal could be removed. Only recorded samples are used now. Recordings with at least 90,000 samples were not affected.
+- **Channels without a signal** no longer give infinite values when the common reference is off.
+- **Saved detections (`cache`).** A sort that reused them could lose units in recordings with few spikes, and it ignored changes in the noise level. Everything is now restored. Saved detections of another recording, version or setting are replaced.
+- **Checkpoints.** A checkpoint silently replaced the settings of the new run, and could belong to another recording. The program now stops with an error that names the differences. Checkpoints of earlier versions are refused.
+- **Matching during probe movement.** Where the displacement changed within a chunk, up to 16 samples next to the change were compared with the wrong templates. Overlapping spikes on both sides of a change are now also subtracted correctly.
+- **Sampling rate.** The time windows for refractory periods and bursts were fixed numbers of samples, correct only at 30 kHz. They now follow the sampling rate.
+- **Benchmark score.** The score counted sorted spikes near a true spike. Kilosort's own code counts true spikes near a sorted spike, so a duplicate could hide a missed spike. The score now follows Kilosort. No number of units found at 0.8 changes on the published recordings (`results/rescored.json`).
+- **Benchmark of an empty result.** A sort without any units is now scored as zero units found. It stopped the benchmark before.
+
 ## 0.2.0a6 (2026-12-25)
 
 - Units are now merged on probes with fewer than 8 channels. In earlier versions, two units were compared only when they shared at least 8 channels, so on these probes nothing was merged and most neurons were split.

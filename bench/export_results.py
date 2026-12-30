@@ -9,7 +9,7 @@ if __name__ == "__main__":
         z = np.load(f"{K}/{k}/gt.npz")
         for name, d in (("tidesort", "v1"), ("kilosort4", "ks4_nb5")):
             st, cl = load_sorting(f"{K}/{k}/{d}"); x = score(z["st"], z["cl"], st, cl); S.append(dict(recording=k, role="tuning" if k == "hyb_KS042" else "test", sorter=name, **summary(x, st, cl)))
-            U += [(k, name, u, int(x["n"][u]), round(float(x["score"][u]), 4), round(float(x["fn"][u]), 4), round(float(x["fp"][u]), 4)) for u in range(len(x["score"]))]
+            U += [(k, name, u, int(x["n"][u]), float(x["score"][u]), float(x["fn"][u]), float(x["fp"][u])) for u in range(len(x["score"]))]
     json.dump(S, open(o + "/published_recordings.json", "w"), indent=1)
     with open(o + "/published_recordings_units.csv", "w", newline="") as f: w = csv.writer(f); w.writerow(["recording", "sorter", "unit", "true_spikes", "score", "false_negative", "false_positive"]); w.writerows(U)
     R = []
